@@ -2292,13 +2292,13 @@ class Car {
    ===================================================================== */
 const RIVALS = [
   { name: 'Rusty Rocket', color: 0xd8452f, number: 7, armor: 0.75, blurb: 'Aggressive rammer. Winds way past safe and snaps often.',
-    profile: { tapRate: 9.5, windTarget: () => rand(92, 105), pitThreshold: 14, aggression: 0.75, speed: 1.04, caution: 6, weave: 1.5, lane: 0 } },
+    profile: { tapRate: 9.5, windTarget: () => rand(92, 105), pitThreshold: 14, aggression: 0.75, speed: 1.07, caution: 5, weave: 1.5, lane: 0, apex: 0.6, leash: 60 } },
   { name: 'Prim Penny', color: 0x4fa3d9, number: 3, armor: 1, blurb: 'Conservative. Always winds to a tidy 90%.',
-    profile: { tapRate: 6.5, windTarget: () => 90, pitThreshold: 40, aggression: 0, speed: 0.96, caution: 11, weave: 0.5, lane: -2 } },
+    profile: { tapRate: 6.5, windTarget: () => 90, pitThreshold: 40, aggression: 0, speed: 0.9, caution: 11, weave: 0.5, lane: -2.5, apex: 1, leash: 20 } },
   { name: 'Tin Tornado', color: 0x6cc24a, number: 9, armor: 1, blurb: 'Weaving wildcard with sloppy, random winding.',
-    profile: { tapRate: 8, windTarget: () => rand(72, 99), pitThreshold: 24, aggression: 0.3, speed: 1.0, caution: 7, weave: 3, lane: 2 } },
+    profile: { tapRate: 8, windTarget: () => rand(72, 99), pitThreshold: 24, aggression: 0.3, speed: 0.98, caution: 7, weave: 4, lane: 3, apex: 0.3, leash: 35 } },
   { name: 'Brass Baron', color: 0x8a5cc4, number: 1, armor: 1.1, blurb: 'Tactical blocker. Winds 86–94% and guards the racing line.',
-    profile: { tapRate: 7.2, windTarget: () => rand(88, 96), pitThreshold: 30, aggression: 0.45, speed: 1.01, caution: 9, weave: 1, lane: 0 } }
+    profile: { tapRate: 7.2, windTarget: () => rand(88, 96), pitThreshold: 30, aggression: 0.45, speed: 1.03, caution: 9, weave: 1, lane: 0, apex: 0.85, leash: 45 } }
 ];
 const AUTOPILOT = { tapRate: 7, windTarget: () => 90, pitThreshold: 30, aggression: 0, speed: 0.85, caution: 10, weave: 0.8, lane: 0 };
 
@@ -2306,6 +2306,8 @@ class AIBrain {
   constructor(car, profile) {
     this.car = car; this.p = profile; this.phase = Math.random() * TAU;
     this.tapAcc = 0; this.target = null; this.winding = false; this.stuckT = 0; this.reverseT = 0;
+    // per-race form: some days a toy just runs better; keeps the pack from moving as one block
+    this.form = rand(0.93, 1.05);
   }
   tapWind(dt, game, rateMul = 1) {
     const car = this.car; if (car.stall > 0 || car.blown) return;
@@ -2341,7 +2343,7 @@ class AIBrain {
     // harder for sharper corners; personality lane and weave only matter on the straights.
     let sc = 0;
     for (let k = la, end = la + Math.round(40 / sp); k < end; k += 2) { const c = tr.scurv[tr.wrap(car.idx + k)]; if (Math.abs(c) > Math.abs(sc)) sc = c; }
-    const apexW = clamp(Math.abs(sc) * 22, 0, 0.85);
+    const apexW = clamp(Math.abs(sc) * 22, 0, 0.85) * (p.apex ?? 0.8); // how hard this personality commits to the apex
     let lane = lerp(p.lane + Math.sin(game.time * 0.35 + this.phase) * p.weave, Math.sign(sc) * (hw - 3), apexW);
     // steer toward an upcoming boost pad (dodges below override it)
     for (const pad of W.boostPads) {
@@ -2425,8 +2427,9 @@ class AIBrain {
     const pl = game.player;
     if (!car.isPlayer && !game.attract) {
       const lead = car.progress - pl.progress;
-      if (lead > 20 / sp) targetSpd *= clamp(1 - (lead * sp - 20) / 180, 0.78, 1);
-      targetSpd *= game.casual ? 0.9 : 0.95;
+      const leash = p.leash ?? 30; // how far ahead this rival runs before easing off (varies, so they spread out)
+      if (lead > leash / sp) targetSpd *= clamp(1 - (lead * sp - leash) / 180, 0.78, 1);
+      targetSpd *= (game.casual ? 0.9 : 0.95) * this.form;
     }
     if (game.state === 'finished' && car.finished) targetSpd *= 0.6;
     if (vF < targetSpd - 0.5) inp.throttle = 1;
@@ -3117,7 +3120,7 @@ class Game {
       const portrait = camera.aspect < 1;
       // a little lower at speed: more road rushing past the lens
       const sp01 = clamp(Math.abs(c.vF) / CAR.BASE_MAX, 0, 1.4);
-      const back = portrait ? 12 : 9.5, up = (portrait ? 5.5 : 4.4) - sp01 * 0.6;
+      const back = portrait ? 9.5 : 7.2, up = (portrait ? 4.6 : 3.6) - sp01 * 0.5;
       const desired = new THREE.Vector3(c.pos.x - Math.sin(this.camYaw) * back, c.y + up, c.pos.z - Math.cos(this.camYaw) * back);
       // follow stiffness grows with speed: a fixed lag would let the camera trail ~v/7 units behind at boost
       camera.position.lerp(desired, 1 - Math.exp(-(8 + Math.abs(c.vF) * 0.3) * dt));
