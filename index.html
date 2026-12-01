@@ -2410,7 +2410,8 @@ class AIBrain {
     // --- speed ---
     // Corner speed from the car's real turn limit: v·curv ≤ TURN·(1 − 0.35·v/BOOST_MAX) → v ≤ TURN / (curv + 0.0162),
     // scaled by a personality margin. Then brake early enough: allowed now = √(v_corner² + 2·a·distance).
-    const margin = clamp(1.0 - p.caution * 0.03, 0.62, 0.85);
+    // casual rivals corner braver (less braking), which keeps them lively even at their lower pace
+    const margin = clamp(1.0 - p.caution * 0.03 + (game.casual ? 0.1 : 0), 0.62, game.casual ? 0.93 : 0.85);
     const brakeA = CAR.BRAKE * 0.55;
     let targetSpd = CAR.BASE_MAX * p.speed * (car.boost > 0 ? 1.4 : 1);
     for (let k = 0, end = Math.round(80 / sp); k < end; k += 2) {
@@ -3114,11 +3115,12 @@ class Game {
       const c = this.player;
       this.camYaw += wrapAngle(c.heading - this.camYaw) * (1 - Math.exp(-5 * dt));
       const portrait = camera.aspect < 1;
-      // lower and slightly further back at speed: more road rushing past the lens
+      // a little lower at speed: more road rushing past the lens
       const sp01 = clamp(Math.abs(c.vF) / CAR.BASE_MAX, 0, 1.4);
-      const back = (portrait ? 12 : 9.5) + sp01 * 1.2, up = (portrait ? 5.5 : 4.4) - sp01 * 0.7;
+      const back = portrait ? 12 : 9.5, up = (portrait ? 5.5 : 4.4) - sp01 * 0.6;
       const desired = new THREE.Vector3(c.pos.x - Math.sin(this.camYaw) * back, c.y + up, c.pos.z - Math.cos(this.camYaw) * back);
-      camera.position.lerp(desired, 1 - Math.exp(-7 * dt));
+      // follow stiffness grows with speed: a fixed lag would let the camera trail ~v/7 units behind at boost
+      camera.position.lerp(desired, 1 - Math.exp(-(8 + Math.abs(c.vF) * 0.3) * dt));
       const look = new THREE.Vector3(c.pos.x + c.az.x * 5, c.y + 1.4, c.pos.z + c.az.z * 5);
       if (this.shake > 0.001) {
         const s = this.shake * this.shake * 0.9;
@@ -3127,7 +3129,7 @@ class Game {
       }
       camera.lookAt(look);
       this.fovKick = damp(this.fovKick, 0, 2.2, dt);
-      const target = (portrait ? 74 : 62) + Math.abs(c.vF) * 0.36 + this.fovKick;
+      const target = Math.min((portrait ? 74 : 62) + Math.abs(c.vF) * 0.22 + this.fovKick * 0.6, portrait ? 92 : 82); // capped: wide FOV shrinks the car
       camera.fov = damp(camera.fov, target, 6, dt);
       focus = c.pos;
     }
