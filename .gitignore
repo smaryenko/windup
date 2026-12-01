@@ -1,0 +1,46 @@
+# OS / editor clutter
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.idea/
+.kiro/
+.vscode/*
+!.vscode/extensions.json
+
+# Node tooling (Capacitor CLI, test drivers) — the game itself has no npm dependencies
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# App packaging: www/ is a build copy of index.html (+ lib/), regenerated before `npx cap sync`
+www/
+
+# Capacitor / Cordova native build outputs (keep the android/ and ios/ projects themselves)
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties
+android/app/release/
+ios/App/Pods/
+ios/App/build/
+ios/DerivedData/
+*.xcuserstate
+xcuserdata/
+platforms/
+plugins/
+
+# Signing material — never commit
+*.keystore
+*.jks
+*.p12
+*.mobileprovision
+.env
+.env.*
+
+# Test / debug artifacts
+playwright-report/
+test-results/
+*.log
