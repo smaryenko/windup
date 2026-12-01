@@ -2424,8 +2424,8 @@ class AIBrain {
     const pl = game.player;
     if (!car.isPlayer && !game.attract) {
       const lead = car.progress - pl.progress;
-      if (lead > 25 / sp) targetSpd *= clamp(1 - (lead * sp - 25) / 200, 0.8, 1);
-      if (game.casual) targetSpd *= 0.93;
+      if (lead > 20 / sp) targetSpd *= clamp(1 - (lead * sp - 20) / 180, 0.78, 1);
+      targetSpd *= game.casual ? 0.9 : 0.95;
     }
     if (game.state === 'finished' && car.finished) targetSpd *= 0.6;
     if (vF < targetSpd - 0.5) inp.throttle = 1;
