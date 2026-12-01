@@ -2292,13 +2292,13 @@ class Car {
    ===================================================================== */
 const RIVALS = [
   { name: 'Rusty Rocket', color: 0xd8452f, number: 7, armor: 0.75, blurb: 'Aggressive rammer. Winds way past safe and snaps often.',
-    profile: { tapRate: 9.5, windTarget: () => rand(92, 105), pitThreshold: 14, aggression: 0.75, speed: 1.07, caution: 5, weave: 1.5, lane: 0, apex: 0.6, leash: 60 } },
+    profile: { tapRate: 9.5, windTarget: () => rand(92, 105), pitThreshold: 14, aggression: 0.75, speed: 1.07, caution: 5, weave: 1.5, lane: 0, apex: 0.6, leash: 60, attention: 0.65 } },
   { name: 'Prim Penny', color: 0x4fa3d9, number: 3, armor: 1, blurb: 'Conservative. Always winds to a tidy 90%.',
-    profile: { tapRate: 6.5, windTarget: () => 90, pitThreshold: 40, aggression: 0, speed: 0.9, caution: 11, weave: 0.5, lane: -2.5, apex: 1, leash: 20 } },
+    profile: { tapRate: 6.5, windTarget: () => 90, pitThreshold: 40, aggression: 0, speed: 0.9, caution: 11, weave: 0.5, lane: -2.5, apex: 1, leash: 20, attention: 0.95 } },
   { name: 'Tin Tornado', color: 0x6cc24a, number: 9, armor: 1, blurb: 'Weaving wildcard with sloppy, random winding.',
-    profile: { tapRate: 8, windTarget: () => rand(72, 99), pitThreshold: 24, aggression: 0.3, speed: 0.98, caution: 7, weave: 4, lane: 3, apex: 0.3, leash: 35 } },
+    profile: { tapRate: 8, windTarget: () => rand(72, 99), pitThreshold: 24, aggression: 0.3, speed: 0.98, caution: 7, weave: 4, lane: 3, apex: 0.3, leash: 35, attention: 0.55 } },
   { name: 'Brass Baron', color: 0x8a5cc4, number: 1, armor: 1.1, blurb: 'Tactical blocker. Winds 86–94% and guards the racing line.',
-    profile: { tapRate: 7.2, windTarget: () => rand(88, 96), pitThreshold: 30, aggression: 0.45, speed: 1.03, caution: 9, weave: 1, lane: 0, apex: 0.85, leash: 45 } }
+    profile: { tapRate: 7.2, windTarget: () => rand(88, 96), pitThreshold: 30, aggression: 0.45, speed: 1.03, caution: 9, weave: 1, lane: 0, apex: 0.85, leash: 45, attention: 0.8 } }
 ];
 const AUTOPILOT = { tapRate: 7, windTarget: () => 90, pitThreshold: 30, aggression: 0, speed: 0.85, caution: 10, weave: 0.8, lane: 0 };
 
@@ -2307,7 +2307,10 @@ class AIBrain {
     this.car = car; this.p = profile; this.phase = Math.random() * TAU;
     this.tapAcc = 0; this.target = null; this.winding = false; this.stuckT = 0; this.reverseT = 0;
     // per-race form: some days a toy just runs better; keeps the pack from moving as one block
-    this.form = rand(0.93, 1.05);
+    this.form = rand(0.9, 1.06);
+    this.leash = profile.leash ?? 30; // overwritten per race by Game.placeGrid
+    this.launch = 0;                  // reaction time at GO
+    this.seen = new Map();            // obstacle -> { lap, sees }: noticed or not, rolled once per lap
   }
   tapWind(dt, game, rateMul = 1) {
     const car = this.car; if (car.stall > 0 || car.blown) return;
@@ -2350,6 +2353,12 @@ class AIBrain {
       const d = tr.diff(pad.idx, car.idx);
       if (d > 0 && d < la * 3) { lane = lerp(lane, pad.lat, 0.6); break; }
     }
+    // Attention: once per lap each hazard is either noticed or missed (then the rival drives straight into it).
+    const sees = (obj) => {
+      let m = this.seen.get(obj);
+      if (!m || m.lap !== car.lap) { m = { lap: car.lap, sees: Math.random() < (p.attention ?? 0.85) }; this.seen.set(obj, m); }
+      return m.sees;
+    };
     const flipIfWall = (target, from, gap) => { let dir = target >= from ? 1 : -1; if (Math.abs(from + dir * gap) > edge) dir = -dir; return from + dir * gap; };
     for (const o of game.cars) {
       if (o === car || o.blown) continue;
@@ -2361,7 +2370,7 @@ class AIBrain {
     }
     for (const ob of W.avoid) {
       const d = tr.diff(ob.idx, car.idx);
-      if (d > 0 && d < la * 2.4) {
+      if (d > 0 && d < la * 2.4 && sees(ob)) {
         const gap = ob.r + 2.6;
         // pass on the side with room for the car; never squeeze between an obstacle and the barrier
         if (Math.abs(lane - ob.lat) < gap) lane = flipIfWall(lane, ob.lat, gap);
@@ -2371,7 +2380,7 @@ class AIBrain {
     for (const b of W.bodies) {
       if (b.kind !== 'marble') continue;
       const d = tr.diff(b.idx, car.idx);
-      if (d > 0 && d < la * 2.2) {
+      if (d > 0 && d < la * 2.2 && sees(b)) {
         const s = tr.side[b.idx], tA = clamp((d * sp) / v, 0, 1.5);
         const bl = clamp(tr.lateral(b.pos.x, b.pos.z, b.idx) + (b.vel.x * s.x + b.vel.z * s.z) * tA, -hw, hw), gap = b.r + 3;
         if (Math.abs(lane - bl) < gap) lane = flipIfWall(lane, bl, gap);
@@ -2382,7 +2391,7 @@ class AIBrain {
     let wait = false;
     for (const P of W.pendulums) {
       const d = tr.diff(P.idx, car.idx) * sp;
-      if (d <= -3 || d > 75) continue;
+      if (d <= -3 || d > 75 || !sees(P)) continue;
       const tA = Math.max(0, d) / v, sgn = Math.sign(P.ax.x * tr.side[P.idx].x + P.ax.z * tr.side[P.idx].z) || 1;
       let bestL = lane, bestS = -Infinity, bestC = 0;
       for (let c = -edge; c <= edge + 1e-6; c += 1) {
@@ -2427,7 +2436,9 @@ class AIBrain {
     const pl = game.player;
     if (!car.isPlayer && !game.attract) {
       const lead = car.progress - pl.progress;
-      const leash = p.leash ?? 30; // how far ahead this rival runs before easing off (varies, so they spread out)
+      // how far ahead this rival may run before easing off; very different per rival, so they string out
+      // instead of all waiting for the player at the same distance
+      const leash = this.leash;
       if (lead > leash / sp) targetSpd *= clamp(1 - (lead * sp - leash) / 180, 0.78, 1);
       targetSpd *= (game.casual ? 0.9 : 0.95) * this.form;
     }
@@ -2435,6 +2446,7 @@ class AIBrain {
     if (vF < targetSpd - 0.5) inp.throttle = 1;
     else if (vF > targetSpd + 2) inp.brake = clamp((vF - targetSpd) / 8, 0.3, 1);
     if (Math.abs(diff) > 1.2 && vF > 15) { inp.throttle = 0; inp.brake = 0.5; }
+    if (game.state === 'racing' && game.raceTime < this.launch) inp.throttle = 0; // staggered getaway
 
     if (racing && Math.abs(vF) < 1.2 && car.tension > 0) {
       this.stuckT += dt;
@@ -2659,6 +2671,9 @@ class Game {
       c.brain = c.isPlayer ? null : new AIBrain(c, RIVALS.find((r) => r.name === c.name).profile);
       c.updateBasis(); c.updateBox();
     });
+    // per race: shuffled ease-off distances and reaction times, so the field strings out differently every time
+    const leashes = shuffle([30, 80, 140, 220]);
+    this.cars.filter((c) => c.brain).forEach((c, k) => { c.brain.leash = leashes[k]; c.brain.launch = rand(0, 0.8); });
   }
   /** fresh = build a new level first (Race Again, Restart). From the menu the previewed level is already fresh. */
   startRace(fresh = false) {
