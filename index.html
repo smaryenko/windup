@@ -187,7 +187,12 @@
   .tbtn.wind { width: calc(var(--btn) * 1.25); height: calc(var(--btn) * 1.25);
                background: radial-gradient(circle at 35% 30%, #fff8, var(--brass) 55%, var(--brass-dark)); color: var(--ink); }
   .tbtn.wind.on { background: radial-gradient(circle at 35% 30%, #fff, #ffe08a 60%); }
-  .tc-left { position: absolute; left: calc(14px + var(--safe-l)); bottom: calc(14px + var(--safe-b)); display: flex; gap: 14px; }
+  /* Steering rocker: the whole cluster (incl. the gap) is one touch zone, split at its midpoint. */
+  .tc-left { position: absolute; left: calc(6px + var(--safe-l)); bottom: calc(6px + var(--safe-b)); display: flex; gap: 18px;
+             padding: 8px; pointer-events: auto; touch-action: none; }
+  .tc-left .tbtn { pointer-events: none; width: calc(var(--btn) * 1.15); height: calc(var(--btn) * 1.15); }
+  .tbtn[data-ctrl="brake"] { width: calc(var(--btn) * .8); height: calc(var(--btn) * .8); font-size: calc(var(--btn) * .2); }
+  .tbtn[data-ctrl="gas"] { width: calc(var(--btn) * 1.6); height: calc(var(--btn) * 1.6); font-size: calc(var(--btn) * .34); }
   .tc-right { position: absolute; right: calc(14px + var(--safe-r)); bottom: calc(14px + var(--safe-b));
               display: grid; grid-template-columns: auto auto; gap: 12px; align-items: end; justify-items: center; }
   body.touch #gauge { top: auto; bottom: calc(var(--btn) + 34px + var(--safe-b)); transform: none; }
@@ -394,7 +399,10 @@ class SoundManager {
     if (this.ctx) { this.resume(); return; }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
+    // iOS/iPadOS: the default "ambient" session is silenced by the mute switch; ask for playback.
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (err) { /* ignore */ }
     const c = this.ctx = new AC();
+    this.unlock();
     this.master = c.createGain(); this.master.gain.value = 0.85;
     this.comp = c.createDynamicsCompressor();
     this.comp.threshold.value = -14; this.comp.knee.value = 12; this.comp.ratio.value = 4;
@@ -410,7 +418,14 @@ class SoundManager {
     this._buildMotor();
     this._startMusic();
   }
-  resume() { if (this.ctx && this.ctx.state !== 'running') this.ctx.resume(); }
+  resume() { if (this.ctx && this.ctx.state !== 'running') this.ctx.resume().catch(() => {}); }
+  /** Safari only unlocks output when a source actually starts inside a gesture, so play one silent sample. */
+  unlock() {
+    const c = this.ctx; if (!c) return;
+    this.resume();
+    const s = c.createBufferSource(); s.buffer = c.createBuffer(1, 1, 22050);
+    s.connect(c.destination); s.start(0);
+  }
   suspend() { if (this.ctx && this.ctx.state === 'running') this.ctx.suspend(); }
   setSfx(on) { this.sfxOn = on; if (this.ctx) this.sfx.gain.setTargetAtTime(on ? 0.9 : 0, this.ctx.currentTime, 0.05); }
   setMusic(on) { this.musicOn = on; if (this.ctx) this.music.gain.setTargetAtTime(on ? 0.26 : 0, this.ctx.currentTime, 0.1); }
@@ -1841,7 +1856,30 @@ class Input {
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => { this.keys.clear(); Object.keys(this.touch).forEach((k) => (this.touch[k] = false)); });
-    document.querySelectorAll('#touch .tbtn').forEach((btn) => {
+    // Steering is one rocker zone: each finger steers by which half of the cluster it is over,
+    // so sliding/rolling the thumb from ◀ to ▶ switches direction (per-button capture would stick).
+    const pad = document.querySelector('#touch .tc-left'), steerPtrs = new Map();
+    const lBtn = pad.querySelector('[data-ctrl="left"]'), rBtn = pad.querySelector('[data-ctrl="right"]');
+    const steerSync = () => {
+      let l = false, r = false;
+      steerPtrs.forEach((s) => { if (s === 'left') l = true; else r = true; });
+      this.touch.left = l; this.touch.right = r;
+      lBtn.classList.toggle('on', l); rBtn.classList.toggle('on', r);
+    };
+    const steerAt = (e) => {
+      const b = pad.getBoundingClientRect();
+      steerPtrs.set(e.pointerId, e.clientX < b.left + b.width / 2 ? 'left' : 'right'); steerSync();
+    };
+    pad.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      try { pad.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      steerAt(e);
+    });
+    pad.addEventListener('pointermove', (e) => { if (steerPtrs.has(e.pointerId)) steerAt(e); });
+    const steerUp = (e) => { steerPtrs.delete(e.pointerId); steerSync(); };
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((ev) => pad.addEventListener(ev, steerUp));
+    pad.addEventListener('contextmenu', (e) => e.preventDefault());
+    document.querySelectorAll('#touch .tc-right .tbtn').forEach((btn) => {
       const ctrl = btn.dataset.ctrl, active = new Set();
       const set = () => { const on = active.size > 0; btn.classList.toggle('on', on); if (ctrl !== 'wind') this.touch[ctrl] = on; };
       btn.addEventListener('pointerdown', (e) => {
@@ -2672,6 +2710,11 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) { game.pause(); sound.suspend(); }
   else if (!game.paused && sound.ctx) sound.resume();
 });
+// Safari can leave the context "suspended"/"interrupted" (first tap, call, Siri, tab switch):
+// retry on every real gesture until it runs. touchend/click count as activation on iOS; pointerdown may not.
+['touchend', 'click', 'keydown'].forEach((ev) => document.addEventListener(ev, () => {
+  if (sound.ctx && sound.ctx.state !== 'running' && !game.paused && !document.hidden) sound.unlock();
+}, { passive: true }));
 // Block pinch-zoom / double-tap zoom / long-press menus on mobile browsers & web views.
 ['gesturestart', 'gesturechange', 'dblclick'].forEach((ev) => document.addEventListener(ev, (e) => e.preventDefault(), { passive: false }));
 document.addEventListener('contextmenu', (e) => { if (!(e.target instanceof HTMLInputElement)) e.preventDefault(); });
