@@ -190,6 +190,7 @@
   /* Steering rocker: the whole cluster (incl. the gap) is one touch zone, split at its midpoint. */
   .tc-left { position: absolute; left: calc(6px + var(--safe-l)); bottom: calc(6px + var(--safe-b)); display: flex; gap: 18px;
              padding: 8px; pointer-events: auto; touch-action: none; }
+  .tbtn svg { width: 46%; height: 46%; fill: currentColor; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
   .tc-left .tbtn { pointer-events: none; width: calc(var(--btn) * 1.15); height: calc(var(--btn) * 1.15); }
   .tbtn[data-ctrl="brake"] { width: calc(var(--btn) * .8); height: calc(var(--btn) * .8); font-size: calc(var(--btn) * .2); }
   .tbtn[data-ctrl="gas"] { width: calc(var(--btn) * 1.6); height: calc(var(--btn) * 1.6); font-size: calc(var(--btn) * .34); }
@@ -318,8 +319,9 @@
 <!-- ===== TOUCH CONTROLS ===== -->
 <div id="touch">
   <div class="tc-left">
-    <button class="tbtn" data-ctrl="left" aria-label="Steer left">◀</button>
-    <button class="tbtn" data-ctrl="right" aria-label="Steer right">▶</button>
+    <!-- SVG arrows: iOS/Android render ◀ ▶ as colour emoji, which look wrong and vary per device -->
+    <button class="tbtn" data-ctrl="left" aria-label="Steer left"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4 L6 12 L16 20 Z"/></svg></button>
+    <button class="tbtn" data-ctrl="right" aria-label="Steer right"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4 L18 12 L8 20 Z"/></svg></button>
   </div>
   <div class="tc-right">
     <button class="tbtn wind" data-ctrl="wind" aria-label="Wind spring">WIND</button>
@@ -418,15 +420,41 @@ class SoundManager {
     this._buildMotor();
     this._startMusic();
   }
-  resume() { if (this.ctx && this.ctx.state !== 'running') this.ctx.resume().catch(() => {}); }
+  resume() {
+    if (this.silentEl) this._keepAlive();
+    if (this.ctx && this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
+  }
+  /** True when output may be blocked (context not running or the iOS keep-alive element stopped). */
+  get stalled() { return !!this.ctx && (this.ctx.state !== 'running' || (this.silentEl && this.silentEl.paused)); }
   /** Safari only unlocks output when a source actually starts inside a gesture, so play one silent sample. */
   unlock() {
     const c = this.ctx; if (!c) return;
+    this._keepAlive();
     this.resume();
     const s = c.createBufferSource(); s.buffer = c.createBuffer(1, 1, 22050);
     s.connect(c.destination); s.start(0);
   }
-  suspend() { if (this.ctx && this.ctx.state === 'running') this.ctx.suspend(); }
+  /** iOS < 17 has no audioSession API: Web Audio stays "ambient" (silenced by the mute switch /
+      silent mode) unless an HTML media element is playing. A looping, procedurally built silent WAV
+      flips the page into the "playback" category. Must first play() inside a user gesture. */
+  _keepAlive() {
+    if (!this.silentEl) {
+      const n = 4000, b = new Uint8Array(44 + n), v = new DataView(b.buffer);
+      const str = (o, s) => { for (let i = 0; i < s.length; i++) b[o + i] = s.charCodeAt(i); };
+      str(0, 'RIFF'); v.setUint32(4, 36 + n, true); str(8, 'WAVEfmt '); v.setUint32(16, 16, true);
+      v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 8000, true); v.setUint32(28, 8000, true);
+      v.setUint16(32, 1, true); v.setUint16(34, 8, true); str(36, 'data'); v.setUint32(40, n, true);
+      b.fill(128, 44); // 8-bit PCM silence
+      const el = this.silentEl = document.createElement('audio');
+      el.src = URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+      el.loop = true; el.preload = 'auto'; el.setAttribute('playsinline', ''); el.setAttribute('x-webkit-airplay', 'deny');
+    }
+    if (this.silentEl.paused) { const p = this.silentEl.play(); if (p) p.catch(() => {}); }
+  }
+  suspend() {
+    if (this.silentEl) this.silentEl.pause();
+    if (this.ctx && this.ctx.state === 'running') this.ctx.suspend();
+  }
   setSfx(on) { this.sfxOn = on; if (this.ctx) this.sfx.gain.setTargetAtTime(on ? 0.9 : 0, this.ctx.currentTime, 0.05); }
   setMusic(on) { this.musicOn = on; if (this.ctx) this.music.gain.setTargetAtTime(on ? 0.26 : 0, this.ctx.currentTime, 0.1); }
   get ok() { return !!this.ctx && this.sfxOn; }
@@ -2710,10 +2738,32 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) { game.pause(); sound.suspend(); }
   else if (!game.paused && sound.ctx) sound.resume();
 });
+// Audio diagnostics for devices without a dev console: open the page with #audiodebug.
+// Shows the context/session state and plays a test beep on every tap.
+if (location.hash === '#audiodebug') {
+  const box = document.createElement('pre');
+  box.style.cssText = 'position:fixed;top:0;left:0;z-index:99;margin:0;padding:6px;font:11px monospace;background:#000c;color:#0f0;pointer-events:none;white-space:pre-wrap';
+  document.body.appendChild(box);
+  const errs = [];
+  window.addEventListener('error', (e) => errs.push(e.message));
+  window.addEventListener('unhandledrejection', (e) => errs.push(String(e.reason)));
+  document.addEventListener('touchend', () => {
+    try { sound.init(); sound.unlock(); } catch (err) { errs.push('init: ' + err.message); }
+    try { const c = sound.ctx, o = c.createOscillator(), g = c.createGain(); g.gain.value = 0.3;
+      o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + 0.15); } catch (err) { errs.push('beep: ' + err.message); }
+  }, { passive: true });
+  setInterval(() => {
+    const c = sound.ctx, el = sound.silentEl;
+    box.textContent = `ctx: ${c ? c.state + ' @' + c.sampleRate + 'Hz t=' + c.currentTime.toFixed(1) : 'none'}\n`
+      + `session: ${navigator.audioSession ? navigator.audioSession.type : 'n/a'}\n`
+      + `keepAlive: ${el ? (el.paused ? 'paused' : 'playing') + (el.error ? ' err ' + el.error.code : '') : 'none'}\n`
+      + `sfx: ${sound.sfxOn} music: ${sound.musicOn}\n` + errs.slice(-5).join('\n');
+  }, 300);
+}
 // Safari can leave the context "suspended"/"interrupted" (first tap, call, Siri, tab switch):
 // retry on every real gesture until it runs. touchend/click count as activation on iOS; pointerdown may not.
 ['touchend', 'click', 'keydown'].forEach((ev) => document.addEventListener(ev, () => {
-  if (sound.ctx && sound.ctx.state !== 'running' && !game.paused && !document.hidden) sound.unlock();
+  if (sound.stalled && !game.paused && !document.hidden) sound.unlock();
 }, { passive: true }));
 // Block pinch-zoom / double-tap zoom / long-press menus on mobile browsers & web views.
 ['gesturestart', 'gesturechange', 'dblclick'].forEach((ev) => document.addEventListener(ev, (e) => e.preventDefault(), { passive: false }));
