@@ -2761,6 +2761,7 @@ class Game {
   /* ---------- damage ---------- */
   damage(car, amt) {
     if (amt <= 0 || car.invuln > 0 || car.blown || car.finished || this.state !== 'racing') return;
+    if (this.casual) amt *= 0.5; // casual: every hit does half damage (all cars, all sources)
     // brief cooldown so one crunch that spans several physics sub-steps only counts once (biggest hit wins)
     if (this.time - (car.lastDmgT || -1) < 0.3) { if (amt <= (car.lastDmgAmt || 0)) return; car.hp += car.lastDmgAmt * car.armor; }
     car.lastDmgT = this.time; car.lastDmgAmt = amt;
