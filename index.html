@@ -258,7 +258,7 @@
       <label class="toggle"><input type="checkbox" id="opt-music" checked> Music</label>
       <label class="toggle"><input type="checkbox" id="opt-sfx" checked> Sound FX</label>
       <label class="toggle"><input type="checkbox" id="opt-autogas"> Auto-Gas (touch)</label>
-      <label class="toggle" title="Springs never run down: no winding, snapping or boost. Just race."><input type="checkbox" id="opt-casual"> Casual: no wind-up</label>
+      <label class="toggle" title="Springs never run down: no winding, snapping or boost. Just race."><input type="checkbox" id="opt-casual" checked> Casual: no wind-up</label>
     </div>
     <div class="btn-row">
       <button class="tin-btn" id="btn-start">START RACE</button>
@@ -2566,7 +2566,7 @@ class UI {
     sfx.onchange = () => { sound.setSfx(sfx.checked); save('sfx', sfx.checked); };
     auto.onchange = () => { game.input.autoGas = auto.checked; save('autogas', auto.checked); };
     const casual = $('opt-casual');
-    casual.checked = load('casual', false);
+    casual.checked = load('casual', true); // casual-first: the forgiving mode is the default
     casual.onchange = () => save('casual', casual.checked);
     this.casualBox = casual;
     // buttons
