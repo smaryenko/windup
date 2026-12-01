@@ -237,8 +237,9 @@
           <li>Your spring drains as you drive. Wind any time, even mid-corner. Glowing <b>Pit-Stop tiles</b> wind 2× faster.</li>
           <li>Hitting 85–95% mid-race triggers a boost too. Just don't overshoot!</li>
           <li>Crashes dent your <b>Tin Integrity</b>. At 0% the gears blow out and you auto-wind back in.</li>
-          <li>Drive over the orange <b>chevron boost pads</b> for a burst of speed.</li>
-          <li>Beware the swinging pendulum and runaway marbles. 3 laps wins.</li>
+          <li>Drive over the arrow-painted <b>boost pads</b> for a burst of speed.</li>
+          <li>Beware the two swinging pendulums and runaway balls. 3 laps wins.</li>
+          <li>Every race is a <b>new random track</b> with a new mix of toys.</li>
         </ul>
       </div>
       <div class="card">
@@ -359,6 +360,9 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const lerp = (a, b, t) => a + (b - a) * t;
 const damp = (a, b, lambda, dt) => lerp(a, b, 1 - Math.exp(-lambda * dt));
 const rand = (a, b) => a + Math.random() * (b - a);
+const randInt = (a, b) => a + Math.floor(Math.random() * (b - a + 1)); // inclusive
+const pick = (arr) => arr[(Math.random() * arr.length) | 0];
+const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const wrapAngle = (a) => { while (a > Math.PI) a -= TAU; while (a < -Math.PI) a += TAU; return a; };
 const fmtTime = (t) => {
   if (!isFinite(t)) return '--:--.--';
@@ -387,7 +391,7 @@ if (COARSE) enableTouchMode();
 window.addEventListener('touchstart', enableTouchMode, { once: true, passive: true });
 
 const LAPS = 3;
-const TRACK_HALF_W = 9;
+const TRACK_HALF_W = 10.25;
 
 /* =====================================================================
    2. PROCEDURAL AUDIO — SoundManager (Web Audio API only)
@@ -913,6 +917,167 @@ function marbleTex(hue) {
   });
 }
 
+/* ---- Level-theme textures (see DESIGNS in §8). Built on first use and cached, so new levels reuse them. ---- */
+const TEXC = {};
+const lazyTex = (key, make) => TEXC[key] || (TEXC[key] = make());
+
+function basketballTex() {
+  return lazyTex('basketball', () => canvasTex(512, 256, (g, w, h) => {
+    g.fillStyle = '#d8661f'; g.fillRect(0, 0, w, h);
+    speckle(g, w, h, 9000, ['rgba(90,30,0,.22)', 'rgba(255,190,130,.14)'], 1.6);
+    g.strokeStyle = '#1a0d05'; g.lineWidth = 6;
+    g.beginPath(); g.moveTo(0, h / 2); g.lineTo(w, h / 2); g.stroke();
+    [0, w / 2, w].forEach((x) => { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); });
+    [[w / 4, 1], [3 * w / 4, -1]].forEach(([cx, s]) => {
+      g.beginPath();
+      for (let y = 0; y <= h; y += 4) { const x = cx + s * Math.sin((y / h) * Math.PI) * w * 0.1; if (y) g.lineTo(x, y); else g.moveTo(x, y); }
+      g.stroke();
+    });
+  }));
+}
+
+const BILLIARD_COLS = ['#f2c230', '#1f4fb8', '#c8372d', '#6a2c91', '#e8731c', '#1d7a3a', '#7a1f1f', '#111111'];
+function billiardTex(num) {
+  return lazyTex('billiard' + num, () => canvasTex(256, 128, (g, w, h) => {
+    const col = BILLIARD_COLS[(num - 1) % 8], stripe = num > 8;
+    g.fillStyle = stripe ? '#f6f1e3' : col; g.fillRect(0, 0, w, h);
+    if (stripe) { g.fillStyle = col; g.fillRect(0, h * 0.28, w, h * 0.44); }
+    for (const cx of [w * 0.25, w * 0.75]) {
+      g.fillStyle = '#f6f1e3'; g.beginPath(); g.arc(cx, h / 2, h * 0.17, 0, TAU); g.fill();
+      g.fillStyle = '#111'; g.font = 'bold 24px Georgia'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(num), cx, h / 2 + 1);
+    }
+  }));
+}
+
+const CAN_LABELS = [['#c8372d', '#f6e7c8', 'TOMATO'], ['#2f6b3a', '#f7d27a', 'PEAS'], ['#1f4a7a', '#f6e7c8', 'BEANS']];
+function canLabelTex(k) {
+  const [bg, fg, word] = CAN_LABELS[k % CAN_LABELS.length];
+  return lazyTex('can' + k % CAN_LABELS.length, () => canvasTex(512, 128, (g, w, h) => {
+    g.fillStyle = bg; g.fillRect(0, 0, w, h);
+    g.fillStyle = fg; g.fillRect(0, h * 0.12, w, 6); g.fillRect(0, h * 0.88 - 6, w, 6);
+    g.font = 'bold 46px Georgia, serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(word, w * 0.25, h / 2); g.fillText(word, w * 0.75, h / 2);
+  }));
+}
+
+/** Greyscale wound-thread texture, tinted per spool through the material colour. */
+function threadTex() {
+  return lazyTex('thread', () => canvasTex(128, 128, (g, w, h) => {
+    g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+    for (let y = 0; y < h; y += 3) { g.fillStyle = `rgba(0,0,0,${0.12 + Math.random() * 0.15})`; g.fillRect(0, y, w, 1); }
+  }));
+}
+
+function chipFaceTex(hex) {
+  return lazyTex('chipF' + hex, () => canvasTex(128, 128, (g, w, h) => {
+    const c = '#' + new THREE.Color(hex).getHexString();
+    g.fillStyle = c; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#f6f1e3';
+    for (let k = 0; k < 8; k++) { g.save(); g.translate(64, 64); g.rotate((k / 8) * TAU); g.fillRect(-7, -60, 14, 18); g.restore(); }
+    g.strokeStyle = '#f6f1e3'; g.lineWidth = 3; g.beginPath(); g.arc(64, 64, 34, 0, TAU); g.stroke();
+    g.fillStyle = '#f6f1e3'; g.font = 'bold 26px Georgia'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('★', 64, 66);
+  }));
+}
+function chipEdgeTex(hex) {
+  return lazyTex('chipE' + hex, () => canvasTex(256, 16, (g, w, h) => {
+    g.fillStyle = '#' + new THREE.Color(hex).getHexString(); g.fillRect(0, 0, w, h);
+    g.fillStyle = '#f6f1e3'; for (let x = 0; x < w; x += 32) g.fillRect(x, 0, 12, h);
+  }));
+}
+function buttonTex(hex) {
+  return lazyTex('button' + hex, () => canvasTex(128, 128, (g, w, h) => {
+    const c = new THREE.Color(hex);
+    g.fillStyle = '#' + c.clone().multiplyScalar(0.75).getHexString(); g.fillRect(0, 0, w, h);
+    g.fillStyle = '#' + c.getHexString(); g.beginPath(); g.arc(64, 64, 48, 0, TAU); g.fill();
+    g.fillStyle = 'rgba(0,0,0,.65)';
+    [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([x, y]) => { g.beginPath(); g.arc(64 + x * 13, 64 + y * 13, 7, 0, TAU); g.fill(); });
+  }));
+}
+
+/** Boost-pad art. Canvas bottom = direction of travel once mapped onto the pad. */
+function padTex(design) {
+  return lazyTex('pad' + design, () => {
+    const t = canvasTex(128, 256, (g, w, h) => {
+      if (design === 'bolt') {
+        g.fillStyle = '#123a7a'; g.fillRect(0, 0, w, h);
+        for (let k = 0; k < 2; k++) {
+          const y = k * (h / 2) + 8;
+          g.fillStyle = k ? '#ffffff' : '#9fe8ff';
+          g.beginPath(); g.moveTo(74, y); g.lineTo(30, y + 66); g.lineTo(62, y + 66); g.lineTo(44, y + 118);
+          g.lineTo(100, y + 46); g.lineTo(68, y + 46); g.lineTo(90, y); g.closePath(); g.fill();
+        }
+        g.strokeStyle = '#9fe8ff';
+      } else if (design === 'stripes') {
+        g.fillStyle = '#1d5e2a'; g.fillRect(0, 0, w, h);
+        g.fillStyle = '#f6f1e3'; g.fillRect(14, 0, 12, h); g.fillRect(w - 26, 0, 12, h);
+        for (let k = 0; k < 4; k++) {
+          const y = k * (h / 4) + 12;
+          g.fillStyle = k % 2 ? '#b6ff5c' : '#f6f1e3';
+          g.beginPath(); g.moveTo(w / 2 - 22, y); g.lineTo(w / 2 + 22, y); g.lineTo(w / 2 + 22, y + 22); g.lineTo(w / 2 + 34, y + 22);
+          g.lineTo(w / 2, y + 50); g.lineTo(w / 2 - 34, y + 22); g.lineTo(w / 2 - 22, y + 22); g.closePath(); g.fill();
+        }
+        g.strokeStyle = '#b6ff5c';
+      } else {
+        g.fillStyle = '#7a1a10'; g.fillRect(0, 0, w, h);
+        for (let k = 0; k < 4; k++) {
+          const y = k * (h / 4) + 10;
+          g.fillStyle = k % 2 ? '#ffd24a' : '#ff8a2a';
+          g.beginPath(); g.moveTo(8, y); g.lineTo(w / 2, y + 40); g.lineTo(w - 8, y); g.lineTo(w - 8, y + 22);
+          g.lineTo(w / 2, y + 62); g.lineTo(8, y + 22); g.closePath(); g.fill();
+        }
+        g.strokeStyle = '#ffe9a8';
+      }
+      g.lineWidth = 6; g.strokeRect(3, 3, w - 6, h - 6);
+    });
+    t.repeat.set(1, 1.25);
+    return t;
+  });
+}
+
+/** Painted toy-block wood with a big letter (block-style ramps). */
+function blockRampTex() {
+  return lazyTex('blockRamp', () => canvasTex(256, 256, (g, w, h) => {
+    g.fillStyle = '#c8372d'; g.fillRect(0, 0, w, h);
+    speckle(g, w, h, 1500, ['rgba(0,0,0,.08)', 'rgba(255,255,255,.06)']);
+    g.strokeStyle = '#f7d27a'; g.lineWidth = 14; g.strokeRect(10, 10, w - 20, h - 20);
+    g.fillStyle = '#f7d27a'; g.font = 'bold 150px Georgia, serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('A', w / 2, h / 2 + 8);
+  }));
+}
+/** Greyscale bevelled block face, tinted per instance (block walls, yo-yo towers). */
+function blockTex() {
+  return lazyTex('block', () => canvasTex(128, 128, (g, w, h) => {
+    g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+    g.strokeStyle = 'rgba(0,0,0,.28)'; g.lineWidth = 10; g.strokeRect(5, 5, w - 10, h - 10);
+    g.fillStyle = 'rgba(0,0,0,.18)'; g.font = 'bold 70px Georgia'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('★', 64, 68);
+  }));
+}
+/** Wooden school ruler. vertical = ticks run along the texture's v axis. */
+function rulerTex(vertical) {
+  return lazyTex('ruler' + (vertical ? 'V' : 'H'), () => {
+    const L = 512, S = 64;
+    return canvasTex(vertical ? S : L, vertical ? L : S, (g, w, h) => {
+      g.fillStyle = '#e9c46a'; g.fillRect(0, 0, w, h);
+      speckle(g, w, h, 900, ['rgba(120,70,20,.12)']);
+      g.fillStyle = '#2a1a10'; g.font = 'bold 14px Georgia'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      for (let k = 0; k <= 64; k++) {
+        const len = k % 8 === 0 ? 22 : k % 4 === 0 ? 14 : 8, p = 4 + k * ((L - 8) / 64);
+        if (vertical) g.fillRect(0, p, len, 2); else g.fillRect(p, 0, 2, len);
+        if (k % 8 === 0 && k > 0 && k < 64) { if (vertical) g.fillText(String(k / 8), 34, p); else g.fillText(String(k / 8), p, 34); }
+      }
+    });
+  });
+}
+/** Crayon paper wrapper: white with black bands, tinted per instance. */
+function crayonWrapTex() {
+  return lazyTex('crayon', () => canvasTex(64, 128, (g, w, h) => {
+    g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#1b1b1b'; g.fillRect(0, 8, w, 7); g.fillRect(0, h - 15, w, 7);
+    g.strokeStyle = '#1b1b1b'; g.lineWidth = 3; g.beginPath();
+    for (let y = 26; y < h - 26; y += 6) g.lineTo((y / 6) % 2 ? 10 : w - 10, y);
+    g.stroke();
+  }));
+}
+
 /** Weathered tin litho texture for a car. Caps (car sides) use UVs in shape space (x∈[-2.4,2.4], y∈[0.3,1.8]). */
 function tinTexture(hex, withWindows) {
   const base = new THREE.Color(hex);
@@ -1144,6 +1309,33 @@ function buildSippyCup(bodyHex, lidHex) {
   return g;
 }
 
+/**
+ * Round track-side obstacle in one of three looks, all with footprint radius ≈1.27 (the collider).
+ * Returns { mesh, h } where h is the collider height.
+ */
+function buildCupObstacle(design, k) {
+  const g = new THREE.Group();
+  if (design === 'can') {
+    const label = new THREE.MeshStandardMaterial({ map: canLabelTex(k), metalness: 0.35, roughness: 0.45 });
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(1.27, 1.27, 3.4, 28), [label, MAT.chrome, MAT.chrome]);
+    body.position.y = 1.7; body.castShadow = true; g.add(body);
+    [0.06, 3.4].forEach((y) => { const rim = new THREE.Mesh(new THREE.TorusGeometry(1.27, 0.07, 6, 28).rotateX(Math.PI / 2), MAT.chrome); rim.position.y = y; g.add(rim); });
+    return { mesh: g, h: 3.5 };
+  }
+  if (design === 'spool') {
+    const wood = new THREE.MeshStandardMaterial({ color: 0xdcb27a, roughness: 0.7 });
+    const thread = new THREE.MeshStandardMaterial({ map: threadTex(), color: [0xc8372d, 0x2f6fb7, 0x3c9a4f, 0x8a5cc4][k % 4], roughness: 0.8 });
+    const flange = new THREE.CylinderGeometry(1.27, 1.27, 0.35, 28);
+    [0.175, 3.225].forEach((y) => { const f = new THREE.Mesh(flange, wood); f.position.y = y; f.castShadow = true; g.add(f); });
+    const core = new THREE.Mesh(new THREE.CylinderGeometry(0.98, 0.98, 2.7, 24), thread); core.position.y = 1.7; core.castShadow = true; g.add(core);
+    const hole = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 0.36, 12), MAT.rubber); hole.position.y = 3.23; g.add(hole);
+    return { mesh: g, h: 3.4 };
+  }
+  const cols = [[0xa6e3ff, 0xff6fa8], [0xc8ffb0, 0x3c7dd9], [0xffe0a0, 0x8a4fd1], [0xffc0c0, 0x2fa37a]][k % 4];
+  const cup = buildSippyCup(cols[0], cols[1]); cup.scale.setScalar(0.55); g.add(cup);
+  return { mesh: g, h: 7.5 * 0.55 };
+}
+
 /** Triangular-prism cardboard ramp: local +Z up the slope, length L, width W, height H. */
 function buildRampGeometry(L, W, H) {
   const hw = W / 2;
@@ -1166,15 +1358,17 @@ function buildRampGeometry(L, W, H) {
    6. TRACK — closed Catmull-Rom loop sampled into an arc-length table
    ===================================================================== */
 class Track {
-  constructor(ctrl, halfW) {
+  /** u0 shifts where sample 0 (the start line) sits on the loop, so a generated track can start on a straight. */
+  constructor(ctrl, halfW, u0 = 0) {
     this.halfW = halfW;
     this.curve = new THREE.CatmullRomCurve3(ctrl.map(([x, z]) => new THREE.Vector3(x, 0, z)), true, 'centripetal');
-    this.N = 720;
     this.length = this.curve.getLength();
+    // ~1.05 units per sample on any loop size, so index-based margins (grid, reserved zones) mean the same distance
+    this.N = clamp(Math.round(this.length / 1.05), 600, 1200);
     this.spacing = this.length / this.N;
-    this.pts = []; this.tan = []; this.side = []; this.curv = new Float32Array(this.N);
+    this.pts = []; this.tan = []; this.side = []; this.curv = new Float32Array(this.N); this.scurv = new Float32Array(this.N);
     for (let i = 0; i < this.N; i++) {
-      const u = i / this.N;
+      const u = (i / this.N + u0) % 1;
       const p = this.curve.getPointAt(u); p.y = 0;
       const t = this.curve.getTangentAt(u); t.y = 0; t.normalize();
       this.pts.push(p); this.tan.push(t); this.side.push(new THREE.Vector3(-t.z, 0, t.x));
@@ -1183,6 +1377,9 @@ class Track {
       const a = this.tan[this.wrap(i - 8)], b = this.tan[this.wrap(i + 8)];
       const ang = Math.acos(clamp(a.dot(b), -1, 1));
       this.curv[i] = ang / (16 * this.spacing); // ≈ 1 / turn radius
+      // signed: + when the road bends toward +lateral (the inside of the corner is +lat)
+      const s = this.side[i];
+      this.scurv[i] = this.curv[i] * Math.sign((b.x - a.x) * s.x + (b.z - a.z) * s.z);
     }
   }
   wrap(i) { const N = this.N; return ((i % N) + N) % N; }
@@ -1298,71 +1495,273 @@ class GearDebris {
 /* =====================================================================
    8. WORLD — tabletop, track ribbon, obstacles & hazards
    ===================================================================== */
+/** Hand-made classic loop: fallback if the random generator ever fails to find a valid shape. */
 const TRACK_CTRL = [
   [0, -80], [60, -85], [105, -60], [115, -10], [90, 25], [50, 30], [30, 55], [45, 90], [20, 115],
   [-30, 110], [-55, 75], [-95, 70], [-115, 30], [-100, -20], [-70, -35], [-60, -75], [-30, -90]
 ];
 
+/** Convex hull (monotone chain), counter-clockwise in (x, z). */
+function convexHull(pts) {
+  const P = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], up = [];
+  for (const p of P) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
+  for (const p of P.reverse()) { while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], p) <= 0) up.pop(); up.push(p); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+
+/**
+ * Rounds every vertex of a closed polygon with a circular arc (radius 26–60, so hairpins and fast sweepers
+ * both appear), returning dense points the spline follows closely. Raw polygon corners alone give the
+ * Catmull-Rom spline 5–8 unit kinks; the arcs give real, drivable corners with straights between them.
+ */
+function filletLoop(poly) {
+  const n = poly.length, out = [];
+  for (let i = 0; i < n; i++) {
+    const P = poly[i], A = poly[(i + n - 1) % n], B = poly[(i + 1) % n];
+    const la = Math.hypot(A[0] - P[0], A[1] - P[1]), lb = Math.hypot(B[0] - P[0], B[1] - P[1]);
+    const u = [(A[0] - P[0]) / la, (A[1] - P[1]) / la], v = [(B[0] - P[0]) / lb, (B[1] - P[1]) / lb];
+    const open = Math.acos(clamp(u[0] * v[0] + u[1] * v[1], -1, 1)); // angle between the two edges at P
+    if (Math.PI - open < 0.05) { out.push(P); continue; }              // practically straight
+    let R = rand(26, 60), t = R / Math.tan(open / 2);
+    const tMax = 0.48 * Math.min(la, lb);
+    if (t > tMax) { t = tMax; R = t * Math.tan(open / 2); }              // tighter if the edges are short (validator decides)
+    const bl = Math.hypot(u[0] + v[0], u[1] + v[1]), dist = R / Math.sin(open / 2);
+    const C = [P[0] + ((u[0] + v[0]) / bl) * dist, P[1] + ((u[1] + v[1]) / bl) * dist];
+    const a1 = Math.atan2(P[1] + u[1] * t - C[1], P[0] + u[0] * t - C[0]);
+    const sweep = wrapAngle(Math.atan2(P[1] + v[1] * t - C[1], P[0] + v[0] * t - C[0]) - a1);
+    const steps = Math.max(2, Math.ceil((Math.abs(sweep) * R) / 9));
+    for (let k = 0; k <= steps; k++) { const a = a1 + (sweep * k) / steps; out.push([C[0] + Math.cos(a) * R, C[1] + Math.sin(a) * R]); }
+  }
+  // even ~9-unit spacing: long bare gaps next to dense arcs make Catmull-Rom overshoot into kinks
+  const even = [];
+  for (let i = 0; i < out.length; i++) {
+    const a = out[i], b = out[(i + 1) % out.length], d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (d < 2) continue;
+    const k = Math.ceil(d / 9);
+    for (let s = 0; s < k; s++) even.push([lerp(a[0], b[0], s / k), lerp(a[1], b[1], s / k)]);
+  }
+  return even;
+}
+
+/**
+ * Random circuit control points, F1-style "corners and straights" rather than a wobbly circle:
+ * random points in a rectangle -> convex hull (the long straights) -> each long edge gets a midpoint
+ * pushed hard inwards or a little outwards (bays, hairpins, kinks, esses), twice -> points pushed apart.
+ * trackShapeOK() rejects anything undrivable; generateLevel() keeps the most interesting survivor.
+ */
+function randomTrackCtrl() {
+  const W = rand(270, 350), H = rand(180, 250), rot = rand(0, TAU);
+  let pts = convexHull(Array.from({ length: randInt(9, 15) }, () => [rand(-W / 2, W / 2), rand(-H / 2, H / 2)]));
+  const passes = Math.random() < 0.3 ? 2 : 1; // a second pass adds detail only sometimes: a few good corners, not dozens
+  for (let pass = 0; pass < passes; pass++) {
+    const out = [];
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length], dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz);
+      out.push(a);
+      if (len < (pass ? 60 : 45) || Math.random() < 0.35) continue; // leave plenty of edges as long straights
+      // CCW hull: (-dz, dx) points inwards. Mostly inward pushes, which make the concave corners.
+      const d = len * (Math.random() < 0.7 ? rand(0.18, 0.5) : -rand(0.05, 0.2)) * (pass ? 0.55 : 1);
+      out.push([(a[0] + b[0]) / 2 - (dz / len) * d, (a[1] + b[1]) / 2 + (dx / len) * d]);
+    }
+    pts = out;
+  }
+  // relax: neighbours closer than 45 drift apart so every corner has room for its arc
+  for (let it = 0; it < 8; it++) for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length], dx = b[0] - a[0], dz = b[1] - a[1], d = Math.hypot(dx, dz);
+    if (d < 45 && d > 1e-3) { const k = (45 - d) / d / 2; a[0] -= dx * k; a[1] -= dz * k; b[0] += dx * k; b[1] += dz * k; }
+  }
+  // scale to a target lap length (880–1180 units) first, so corner room grows with the track
+  let per = 0; for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; per += Math.hypot(b[0] - a[0], b[1] - a[1]); }
+  const sc = rand(880, 1180) / per; pts.forEach((p) => { p[0] *= sc; p[1] *= sc; });
+  // corner repair: a vertex needs room for a radius-26 arc on both edges (tangent length 26 / tan(angle/2)).
+  // If it doesn't fit, slide the vertex toward its neighbours' midpoint: the corner opens and needs less room.
+  for (let it = 0; it < 40; it++) {
+    let moved = false;
+    for (let i = 0; i < pts.length; i++) {
+      const P = pts[i], A = pts[(i + pts.length - 1) % pts.length], B = pts[(i + 1) % pts.length];
+      const la = Math.hypot(A[0] - P[0], A[1] - P[1]), lb = Math.hypot(B[0] - P[0], B[1] - P[1]);
+      const cos = ((A[0] - P[0]) * (B[0] - P[0]) + (A[1] - P[1]) * (B[1] - P[1])) / (la * lb || 1);
+      const open = Math.acos(clamp(cos, -1, 1));
+      if (Math.PI - open > 0.05 && 26 / Math.tan(open / 2) > 0.46 * Math.min(la, lb)) {
+        P[0] = lerp(P[0], (A[0] + B[0]) / 2, 0.2); P[1] = lerp(P[1], (A[1] + B[1]) / 2, 0.2); moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+  // the repair pulls corners in, so restore the target length (scaling up only gives corners more room)
+  let per2 = 0; for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; per2 += Math.hypot(b[0] - a[0], b[1] - a[1]); }
+  const sc2 = (per * sc) / per2; pts.forEach((p) => { p[0] *= sc2; p[1] *= sc2; });
+  pts = filletLoop(pts).map(([x, z]) => [x * Math.cos(rot) - z * Math.sin(rot), x * Math.sin(rot) + z * Math.cos(rot)]);
+  return Math.random() < 0.5 ? pts.reverse() : pts; // clockwise or anticlockwise, 50/50
+}
+
+/** Rules for a fair, drivable loop. */
+function trackShapeOK(tr) {
+  const N = tr.N;
+  if (tr.length < 760 || tr.length > 1320) return false;
+  for (let i = 0; i < N; i++) if (tr.curv[i] > 1 / 21) return false;  // no corner tighter than ~21 units (inner edge ≥ ~10 on the wide road)
+  for (let i = 0; i < N; i++) {                                     // no local kinks either
+    const a = tr.tan[tr.wrap(i - 3)], b = tr.tan[tr.wrap(i + 3)];
+    if (Math.acos(clamp(a.dot(b), -1, 1)) / (6 * tr.spacing) > 1 / 11) return false;
+  }
+  // Parts of the loop far apart along the road must stay far apart on the table: room for both barriers,
+  // pendulum gantry posts and a gap, so the road never overlaps or touches itself.
+  const gap = Math.ceil(75 / tr.spacing), minD2 = (2 * tr.halfW + 14) ** 2;
+  for (let i = 0; i < N; i += 3) for (let j = i + gap; j < N; j += 3) {
+    if (N - (j - i) < gap) continue;
+    const a = tr.pts[i], b = tr.pts[j];
+    if ((a.x - b.x) ** 2 + (a.z - b.z) ** 2 < minD2) return false;
+  }
+  return true;
+}
+
+/**
+ * How interesting a valid loop is: distinct corners count, corners turning against the loop's overall
+ * direction (the esses and bays a near-circle never has) count double, a real straight scores a bonus.
+ */
+function trackInterest(tr) {
+  const N = tr.N, sgn = new Int8Array(N);
+  let total = 0;
+  for (let i = 0; i < N; i++) {
+    const a = tr.tan[tr.wrap(i - 8)], b = tr.tan[tr.wrap(i + 8)], cr = a.x * b.z - a.z * b.x;
+    total += cr;
+    sgn[i] = tr.curv[i] > 1 / 55 ? Math.sign(cr) : 0;
+  }
+  const dir = Math.sign(total);
+  let start = 0; while (start < N && sgn[start] !== 0) start++; // begin the scan outside a corner
+  let corners = 0, counter = 0, cur = 0, run = 0, straight = 0, best = 0;
+  for (let k = 0; k <= N; k++) {
+    const s = sgn[(start + k) % N];
+    if (s !== cur) { if (cur !== 0 && run * tr.spacing > 6) { corners++; if (cur !== dir) counter++; } cur = s; run = 0; }
+    run++;
+    straight = s === 0 ? straight + 1 : 0; best = Math.max(best, straight * tr.spacing);
+  }
+  return corners + counter * 2 + (best > 90 ? 2 : 0);
+}
+
+/**
+ * A fresh level: several valid random loops, keep the one closest to a moderate interest target, then move the start line onto
+ * its straightest stretch. Budgeted so it stays quick on phones.
+ */
+function generateLevel() {
+  let best = null;
+  const t0 = performance.now(), target = rand(6, 9);
+  for (let attempt = 0, found = 0; attempt < 400 && found < 6 && performance.now() - t0 < 600; attempt++) {
+    const ctrl = randomTrackCtrl(), tr = new Track(ctrl, TRACK_HALF_W);
+    if (!trackShapeOK(tr)) continue;
+    found++;
+    // aim for a moderate amount of character (a handful of corners, one or two esses), not the maximum
+    const score = -Math.abs(trackInterest(tr) - target) + Math.random() * 0.5;
+    if (!best || score > best.score) best = { ctrl, tr, score };
+  }
+  if (!best) return { ctrl: TRACK_CTRL, u0: 0 };
+  // the grid sits behind the line, so put the line a little past the middle of the straight
+  const tr = best.tr, s = tr.findStraight(0, 1, 30);
+  return { ctrl: best.ctrl, u0: tr.wrap(s + 10) / tr.N };
+}
+
+/**
+ * Every object family has three interchangeable looks. Collision shapes, sizes and damage are identical
+ * across looks, so the balance never depends on which one a level rolls.
+ */
+const DESIGNS = {
+  ball: ['marble', 'basketball', 'billiard'],
+  ramp: ['cardboard', 'books', 'block'],
+  wall: ['pencil', 'crayon', 'blocks'],
+  cup: ['sippy', 'can', 'spool'],
+  token: ['coin', 'chip', 'button'],
+  pad: ['chevron', 'bolt', 'stripes'],
+  pendulum: ['clock', 'crane', 'yoyo']
+};
+const randomTheme = () => Object.fromEntries(Object.entries(DESIGNS).map(([k, v]) => [k, pick(v)]));
+
 class World {
-  constructor(track) {
-    this.track = track;
+  constructor(track, theme) {
+    this.track = track; this.theme = theme;
+    this.group = new THREE.Group(); scene.add(this.group); // everything for this level, freed by dispose()
+    this.owned = [];     // per-level textures to free on dispose (cached theme textures are kept)
     this.statics = [];   // { kind:'circle'|'capsule', ..., box: Box3, dmg }
-    this.bodies = [];    // dynamic marbles & coins
+    this.bodies = [];    // dynamic balls & tokens
     this.ramps = [];
     this.pits = [];
+    this.pendulums = [];
+    this.boostPads = [];
     this.avoid = [];     // AI avoidance hints: { idx, lat, r }
     this.time = 0;
     const tr = track, N = tr.N;
-    this.special = {
-      ramp1: tr.findStraight(0.07, 0.2), pend: tr.findStraight(0.27, 0.42), pit1: tr.findStraight(0.45, 0.58),
-      ramp2: tr.findStraight(0.62, 0.74), pit2: tr.findStraight(0.83, 0.93)
-    };
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    tr.pts.forEach((p) => { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z); });
+    this.bounds = { cx: (minX + maxX) / 2, cz: (minZ + maxZ) / 2, r: Math.max(maxX - minX, maxZ - minZ) / 2 };
+    this.layoutSpecials();
     this.reserved = (i, margin = 14) => {
       if (i > N - 50 || i < 12) return true; // start grid & line
       return Object.values(this.special).some((s) => Math.abs(tr.diff(i, s)) < margin);
     };
     this.buildTable(); this.buildTrackMesh(); this.buildStart(); this.buildPits(); this.buildRamps();
-    this.buildPendulum(); this.buildPencils(); this.buildCups(); this.buildBoostPads(); this.buildCoins(); this.buildMarbles(); this.buildDecor();
+    this.pendIdx.forEach((i, k) => this.buildPendulum(i, k === 0 ? 0 : rand(1.2, 2.4)));
+    this.buildBarriers(); this.buildCups(); this.buildBoostPads(); this.buildCoins(); this.buildMarbles(); this.buildDecor();
+  }
+  add(o) { this.group.add(o); return o; }
+
+  /** Frees GPU resources of this level. Shared materials (MAT.*) and cached theme textures stay alive. */
+  dispose() {
+    scene.remove(this.group);
+    const shared = new Set(Object.values(MAT));
+    this.group.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.isInstancedMesh) o.dispose();
+      const ms = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+      ms.forEach((m) => { if (!shared.has(m)) m.dispose(); });
+    });
+    this.owned.forEach((t) => t.dispose());
   }
 
-  /** Speed-boost pads: half the road wide, 10 units long, placed on one side of the lane. */
-  buildBoostPads() {
-    const tr = this.track, W = tr.halfW, L = 10;
-    this.boostPads = [];
-    const tex = canvasTex(128, 256, (g, w, h) => {
-      g.fillStyle = '#7a1a10'; g.fillRect(0, 0, w, h);
-      // chevrons pointing toward canvas bottom = direction of travel once mapped onto the pad
-      for (let k = 0; k < 4; k++) {
-        const y = k * (h / 4) + 10;
-        g.fillStyle = k % 2 ? '#ffd24a' : '#ff8a2a';
-        g.beginPath(); g.moveTo(8, y); g.lineTo(w / 2, y + 40); g.lineTo(w - 8, y); g.lineTo(w - 8, y + 22);
-        g.lineTo(w / 2, y + 62); g.lineTo(8, y + 22); g.closePath(); g.fill();
-      }
-      g.strokeStyle = '#ffe9a8'; g.lineWidth = 6; g.strokeRect(3, 3, w - 6, h - 6);
+  /**
+   * Straight-ish spots for the big features: exactly 2 pendulums and 2 pit tiles, plus 1–3 ramps.
+   * The loop (minus the start zone) is cut into equal windows, one feature each, in a shuffled order
+   * that avoids two of the same kind back to back.
+   */
+  layoutSpecials() {
+    const kinds = ['pend', 'pend', 'pit', 'pit', ...Array(randInt(1, 3)).fill('ramp')];
+    let order = shuffle(kinds.slice());
+    for (let t = 0; t < 60 && order.some((k, i) => i > 0 && k === order[i - 1]); t++) order = shuffle(kinds.slice());
+    const f0 = 0.06, w = 0.88 / order.length;
+    this.special = {}; this.rampIdx = []; this.pendIdx = []; this.pitIdx = [];
+    order.forEach((k, j) => {
+      const i = this.track.findStraight(f0 + (j + 0.15) * w, f0 + (j + 0.85) * w);
+      this.special[k + j] = i;
+      (k === 'ramp' ? this.rampIdx : k === 'pend' ? this.pendIdx : this.pitIdx).push(i);
     });
-    tex.repeat.set(1, 1.25);
+  }
+
+  /** Speed-boost pads: half the road wide, 10 units long, on alternating halves of the road. */
+  buildBoostPads() {
+    const tr = this.track, W = tr.halfW, L = 10, count = pick([6, 8]);
+    const tex = padTex(this.theme.pad);
     const geo = new THREE.PlaneGeometry(W, L).rotateX(-Math.PI / 2);
-    // 1) pick pad positions along the loop, keeping clear of pits, ramps, pendulum, start grid and cups/pencils
+    // 1) pick pad positions along the loop, keeping clear of pits, ramps, pendulums, start grid and cups/pencils
     const spots = [];
-    for (const f of [0.04, 0.19, 0.31, 0.6, 0.71, 0.83, 0.95]) {
-      let i = Math.floor(f * tr.N) % tr.N, tries = 0;
-      // Ramps get a much bigger clear zone after them: a jumping car flies ~20-30 units, so a pad in the
-      // landing zone would be skipped. Keep 15 units before and 55 units after each ramp free of pads.
-      const nearRamp = (k) => [this.special.ramp1, this.special.ramp2].some((r) => {
-        const d = tr.diff(k, r) * tr.spacing; return d > -15 && d < 55;
-      });
+    // Ramps get a much bigger clear zone after them: a jumping car flies ~20-30 units, so a pad in the
+    // landing zone would be skipped. Keep 15 units before and 55 units after each ramp free of pads.
+    const nearRamp = (k) => this.rampIdx.some((r) => { const d = tr.diff(k, r) * tr.spacing; return d > -15 && d < 55; });
+    for (let n = 0; n < count; n++) {
+      let i = Math.floor(((n + 0.5) / count + rand(-0.03, 0.03)) * tr.N) % tr.N, tries = 0;
       while ((this.reserved(i, 14) || nearRamp(i) || this.avoid.some((a) => Math.abs(tr.diff(a.idx, i)) < 14) ||
               spots.some((s) => Math.abs(tr.diff(s, i)) < 40)) && tries++ < 60) i = tr.wrap(i + 3);
       if (tries < 60) spots.push(i);
     }
-    // 2) in driving order, strictly alternate left / right halves of the road
+    // an even count keeps the alternation perfect across the lap line too
     spots.sort((a, b) => a - b);
+    if (spots.length % 2) spots.pop();
+    // 2) in driving order, strictly alternate left / right halves of the road
     spots.forEach((i, n) => {
       const lat = (n % 2 === 0 ? -1 : 1) * W / 2;
       const p = tr.point(i, lat);
       const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.9, depthWrite: false });
       const mesh = new THREE.Mesh(geo, mat); mesh.position.set(p.x, 0.06, p.z); mesh.rotation.y = tr.heading(i);
-      scene.add(mesh);
+      this.add(mesh);
       this.boostPads.push({ idx: i, lat, w: W, half: Math.ceil(L / 2 / tr.spacing), mesh, mat });
     });
     this.padTex = tex;
@@ -1376,7 +1775,7 @@ class World {
 
   buildTable() {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(1000, 1000), new THREE.MeshStandardMaterial({ map: TEX.wood, roughness: 0.55, metalness: 0.05 }));
-    m.rotation.x = -Math.PI / 2; m.receiveShadow = true; scene.add(m);
+    m.rotation.x = -Math.PI / 2; m.receiveShadow = true; this.add(m);
   }
 
   buildTrackMesh() {
@@ -1394,14 +1793,14 @@ class World {
     // Ensure normals point up regardless of winding.
     const n = g.attributes.normal; for (let i = 0; i < n.count; i++) n.setXYZ(i, 0, 1, 0);
     const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: TEX.road, metalness: 0.35, roughness: 0.45, side: THREE.DoubleSide }));
-    mesh.receiveShadow = true; scene.add(mesh);
+    mesh.receiveShadow = true; this.add(mesh);
   }
 
   buildStart() {
     const tr = this.track, h = tr.heading(0), p = tr.pts[0];
     const line = new THREE.Mesh(new THREE.PlaneGeometry(tr.halfW * 2, 2.4).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: TEX.checker, roughness: 0.6 }));
-    line.position.set(p.x, 0.05, p.z); line.rotation.y = h; line.receiveShadow = true; scene.add(line);
-    const arch = new THREE.Group(); arch.position.copy(p); arch.rotation.y = h; scene.add(arch);
+    line.position.set(p.x, 0.05, p.z); line.rotation.y = h; line.receiveShadow = true; this.add(line);
+    const arch = new THREE.Group(); arch.position.copy(p); arch.rotation.y = h; this.add(arch);
     const postGeo = new THREE.CylinderGeometry(0.5, 0.5, 13, 6);
     [-1, 1].forEach((sd) => { const post = new THREE.Mesh(postGeo, new THREE.MeshStandardMaterial({ color: 0xf2c230, roughness: 0.5 })); post.position.set(sd * (tr.halfW + 1.8), 6.5, 0); post.castShadow = true; arch.add(post); });
     const banner = new THREE.Mesh(new THREE.BoxGeometry(tr.halfW * 2 + 4, 2.6, 0.3), [MAT.darkWood, MAT.darkWood, MAT.darkWood, MAT.darkWood,
@@ -1411,30 +1810,58 @@ class World {
 
   buildPits() {
     const tr = this.track;
-    [this.special.pit1, this.special.pit2].forEach((i) => {
+    this.pitIdx.forEach((i) => {
       const mat = new THREE.MeshBasicMaterial({ map: TEX.pit, color: 0xffc860, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false });
       const m = new THREE.Mesh(new THREE.PlaneGeometry(tr.halfW * 2 - 0.6, 12).rotateX(-Math.PI / 2), mat);
-      const p = tr.pts[i]; m.position.set(p.x, 0.07, p.z); m.rotation.y = tr.heading(i); scene.add(m);
+      const p = tr.pts[i]; m.position.set(p.x, 0.07, p.z); m.rotation.y = tr.heading(i); this.add(m);
       this.pits.push({ idx: i, half: Math.ceil(6 / tr.spacing), mesh: m, mat });
     });
   }
 
+  /** Ramps alternate road halves. Collision is always the same wedge (L 9, W 7, H 1.9); only the look changes. */
   buildRamps() {
     const tr = this.track, L = 9, W = 7, H = 1.9;
-    const geo = buildRampGeometry(L, W, H);
-    const mat = new THREE.MeshStandardMaterial({ map: TEX.cardboard, roughness: 0.9, side: THREE.DoubleSide });
-    [[this.special.ramp1, 4.2], [this.special.ramp2, -4.2]].forEach(([i, lat]) => {
+    const wedge = buildRampGeometry(L, W, H), sd0 = Math.random() < 0.5 ? 1 : -1;
+    this.rampIdx.forEach((i, k) => {
+      const lat = (k % 2 ? -sd0 : sd0) * tr.halfW * 0.47;
       const i0 = tr.wrap(i - Math.round(L / 2 / tr.spacing));
       const origin = tr.point(i0, lat), theta = tr.heading(i);
-      const mesh = new THREE.Mesh(geo, mat); mesh.position.copy(origin); mesh.rotation.y = theta;
-      mesh.castShadow = true; mesh.receiveShadow = true; scene.add(mesh);
+      const mesh = this.rampMesh(wedge, L, W, H); mesh.position.copy(origin); mesh.rotation.y = theta; this.add(mesh);
       const dir = new THREE.Vector3(Math.sin(theta), 0, Math.cos(theta)), ax = new THREE.Vector3(Math.cos(theta), 0, -Math.sin(theta));
       const cx = origin.x + dir.x * L / 2, cz = origin.z + dir.z * L / 2;
       // world-space Box3 of the footprint for the broad phase
       const ex = (L / 2) * Math.abs(dir.x) + (W / 2) * Math.abs(ax.x), ez = (L / 2) * Math.abs(dir.z) + (W / 2) * Math.abs(ax.z);
       const box = new THREE.Box3(new THREE.Vector3(cx - ex, 0, cz - ez), new THREE.Vector3(cx + ex, H, cz + ez));
-      this.ramps.push({ origin, dir, ax, L, W, H, cx, cz, box });
+      this.ramps.push({ origin, dir, ax, L, W, H, cx, cz, box, idx: i });
     });
+  }
+  /** Ramp look in ramp space (+Z up the slope, origin at the low edge). */
+  rampMesh(wedge, L, W, H) {
+    const design = this.theme.ramp;
+    if (design !== 'books') {
+      const mat = new THREE.MeshStandardMaterial({ map: design === 'block' ? blockRampTex() : TEX.cardboard, roughness: design === 'block' ? 0.55 : 0.9, side: THREE.DoubleSide });
+      const m = new THREE.Mesh(wedge, mat); m.castShadow = true; m.receiveShadow = true;
+      return m;
+    }
+    // A ruler laid on a staircase of books. Book tops stay just under the slope line so nothing pokes through.
+    const g = new THREE.Group();
+    const cols = shuffle([0x7a1f1f, 0x1f4a7a, 0x2f6b3a, 0x8a5c1a, 0x4a2a6b]);
+    const pages = new THREE.MeshStandardMaterial({ color: 0xf2ead8, roughness: 0.9 });
+    const book = (u0, u1, y0, y1, c, w) => {
+      const cover = new THREE.MeshStandardMaterial({ color: c, roughness: 0.6 });
+      const b = new THREE.Mesh(new THREE.BoxGeometry(w, y1 - y0, u1 - u0), [cover, pages, cover, cover, pages, pages]);
+      b.position.set(rand(-0.12, 0.12), (y0 + y1) / 2, (u0 + u1) / 2); b.castShadow = true; b.receiveShadow = true; g.add(b);
+    };
+    book(L / 4, L, 0, H / 4, cols[0], W * 0.97);
+    book(L / 2, L, H / 4, H / 2, cols[1], W * 0.92);
+    book(3 * L / 4, L, H / 2, 3 * H / 4, cols[2], W * 0.95);
+    book(L - 0.5, L, 3 * H / 4, H - 0.12, cols[3], W * 0.9);
+    const len = Math.hypot(L, H), a = Math.atan2(H, L), T = 0.25;
+    const plank = new THREE.Mesh(new THREE.BoxGeometry(W, T, len), new THREE.MeshStandardMaterial({ map: rulerTex(true), roughness: 0.5 }));
+    plank.rotation.x = -a; // tilt +Z up to the slope
+    plank.position.set(0, H / 2 - (Math.cos(a) * T) / 2, L / 2 + (Math.sin(a) * T) / 2); // top face on the slope line
+    plank.castShadow = true; plank.receiveShadow = true; g.add(plank);
+    return g;
   }
 
   /** Ground height for anything at (x,z): table = 0, ramps = linear slope. */
@@ -1448,53 +1875,97 @@ class World {
     return h;
   }
 
-  buildPendulum() {
-    const tr = this.track, i = this.special.pend, p = tr.pts[i], theta = tr.heading(i), span = tr.halfW + 3;
-    const g = new THREE.Group(); g.position.copy(p); g.rotation.y = theta; scene.add(g);
-    [-1, 1].forEach((sd) => {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(2.2, 22, 2.2), MAT.darkWood); post.position.set(sd * span, 11, 0); post.castShadow = true; g.add(post);
-      const cap = new THREE.Mesh(new THREE.SphereGeometry(1.3, 14, 10), MAT.brass); cap.position.set(sd * span, 22.5, 0); g.add(cap);
-    });
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(span * 2 + 2.2, 2.4, 2.6), MAT.darkWood); beam.position.y = 21.2; beam.castShadow = true; g.add(beam);
-    const faceMat = new THREE.MeshStandardMaterial({ map: TEX.clock, roughness: 0.4 });
-    const face = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 4.5, 0.8, 40).rotateX(Math.PI / 2), [MAT.brass, faceMat, faceMat]);
-    face.position.y = 26.5; face.castShadow = true; g.add(face);
-    this.hands = [];
-    [0.45, -0.45].forEach((z) => {
-      const hourH = new THREE.Mesh(new THREE.BoxGeometry(0.35, 2.4, 0.08).translate(0, 1.1, 0), MAT.rubber);
-      const minH = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.6, 0.08).translate(0, 1.7, 0), MAT.rubber);
-      hourH.position.set(0, 26.5, z); minH.position.set(0, 26.5, z * 1.1); g.add(hourH, minH); this.hands.push(hourH, minH);
-    });
-    this.pendL = 17.6;
+  /**
+   * Swinging hazard on a gantry across the road. Same physics for every look: pivot 20 up, arm 17.6,
+   * bob radius 2.2, period 3.6 s. `phase` desyncs the two pendulums of a level.
+   */
+  buildPendulum(i, phase) {
+    const tr = this.track, p = tr.pts[i], theta = tr.heading(i), span = tr.halfW + 3, L = 17.6, design = this.theme.pendulum;
+    const g = new THREE.Group(); g.position.copy(p); g.rotation.y = theta; this.add(g);
     const arm = new THREE.Group(); arm.position.y = 20; g.add(arm);
-    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, this.pendL, 8).translate(0, -this.pendL / 2, 0), MAT.brass); rod.castShadow = true; arm.add(rod);
-    const bob = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 0.7, 32).rotateX(Math.PI / 2), MAT.brass); bob.position.y = -this.pendL; bob.castShadow = true; arm.add(bob);
-    this.pend = {
-      arm, idx: i, pivot: new THREE.Vector3(p.x, 20, p.z), ax: new THREE.Vector3(Math.cos(theta), 0, -Math.sin(theta)),
+    const spinners = []; // { mesh, rate }: decorative parts turning about their local Z
+    const put = (m, parent, x, y, z) => { m.position.set(x, y, z); m.castShadow = true; parent.add(m); return m; };
+    if (design === 'crane') {
+      // yellow lattice towers, steel beam, chain and a wrecking ball
+      const steel = new THREE.MeshStandardMaterial({ color: 0xf2b705, roughness: 0.45, metalness: 0.4 });
+      const iron = new THREE.MeshStandardMaterial({ color: 0x3a3d40, roughness: 0.4, metalness: 0.85 });
+      const bar = new THREE.BoxGeometry(0.35, 22, 0.35), rung = new THREE.BoxGeometry(2.2, 0.28, 0.28), rungZ = new THREE.BoxGeometry(0.28, 0.28, 2.2);
+      [-1, 1].forEach((sd) => {
+        [[-0.9, -0.9], [0.9, -0.9], [0.9, 0.9], [-0.9, 0.9]].forEach(([x, z]) => put(new THREE.Mesh(bar, steel), g, sd * span + x, 11, z));
+        for (let y = 2; y < 22; y += 3.2) {
+          [-0.9, 0.9].forEach((z) => put(new THREE.Mesh(rung, steel), g, sd * span, y, z));
+          [-0.9, 0.9].forEach((x) => put(new THREE.Mesh(rungZ, steel), g, sd * span + x, y + 1.6, 0));
+        }
+      });
+      put(new THREE.Mesh(new THREE.BoxGeometry(span * 2 + 2.2, 1.8, 1.8), steel), g, 0, 21.2, 0);
+      put(new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.2, 2.2), iron), g, 0, 20, 0);
+      put(new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, L, 6).translate(0, -L / 2, 0), iron), arm, 0, 0, 0);
+      const link = new THREE.TorusGeometry(0.34, 0.1, 6, 12);
+      for (let y = -0.8, k = 0; y > -L + 2; y -= 1.4, k++) { const l = put(new THREE.Mesh(link, iron), arm, 0, y, 0); l.rotation.y = k % 2 ? Math.PI / 2 : 0; }
+      put(new THREE.Mesh(new THREE.SphereGeometry(2.2, 24, 16), iron), arm, 0, -L, 0);
+    } else if (design === 'yoyo') {
+      // building-block towers, a ruler beam, a string and a spinning yo-yo
+      const blockGeo = new THREE.BoxGeometry(2.2, 2.2, 2.2), bt = blockTex();
+      const blockCols = [0xc8372d, 0x2f6fb7, 0xf2c230, 0x3c9a4f];
+      [-1, 1].forEach((sd) => {
+        for (let k = 0; k < 9; k++) {
+          const m = put(new THREE.Mesh(blockGeo, new THREE.MeshStandardMaterial({ map: bt, color: blockCols[(k + (sd > 0 ? 1 : 0)) % 4], roughness: 0.6 })), g, sd * span, 1.1 + k * 2.2, 0);
+          m.rotation.y = rand(-0.12, 0.12); m.receiveShadow = true;
+        }
+      });
+      put(new THREE.Mesh(new THREE.BoxGeometry(span * 2 + 4, 0.5, 2.6), new THREE.MeshStandardMaterial({ map: rulerTex(false), roughness: 0.5 })), g, 0, 20.05, 0);
+      put(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, L, 5).translate(0, -L / 2, 0), MAT.white), arm, 0, 0, 0);
+      const yo = new THREE.Group(); yo.position.y = -L; arm.add(yo);
+      const shell = new THREE.MeshStandardMaterial({ color: pick([0xc8372d, 0x2f6fb7, 0x8a5cc4]), roughness: 0.25, metalness: 0.1 });
+      const disc = new THREE.CylinderGeometry(2.2, 2.2, 0.8, 32).rotateX(Math.PI / 2);
+      [-0.55, 0.55].forEach((z) => put(new THREE.Mesh(disc, shell), yo, 0, 0, z));
+      [-1, 1].forEach((sd) => { const r = put(new THREE.Mesh(new THREE.TorusGeometry(1.5, 0.12, 6, 28), MAT.white), yo, 0, 0, sd * 0.97); r.castShadow = false; });
+      put(new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.4, 12).rotateX(Math.PI / 2), MAT.brass), yo, 0, 0, 0);
+      spinners.push({ mesh: yo, rate: 5 });
+    } else {
+      // grandfather-clock gantry with a brass bob
+      [-1, 1].forEach((sd) => {
+        put(new THREE.Mesh(new THREE.BoxGeometry(2.2, 22, 2.2), MAT.darkWood), g, sd * span, 11, 0);
+        put(new THREE.Mesh(new THREE.SphereGeometry(1.3, 14, 10), MAT.brass), g, sd * span, 22.5, 0);
+      });
+      put(new THREE.Mesh(new THREE.BoxGeometry(span * 2 + 2.2, 2.4, 2.6), MAT.darkWood), g, 0, 21.2, 0);
+      const faceMat = new THREE.MeshStandardMaterial({ map: TEX.clock, roughness: 0.4 });
+      put(new THREE.Mesh(new THREE.CylinderGeometry(4.5, 4.5, 0.8, 40).rotateX(Math.PI / 2), [MAT.brass, faceMat, faceMat]), g, 0, 26.5, 0);
+      [0.45, -0.45].forEach((z) => {
+        const hourH = put(new THREE.Mesh(new THREE.BoxGeometry(0.35, 2.4, 0.08).translate(0, 1.1, 0), MAT.rubber), g, 0, 26.5, z);
+        const minH = put(new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.6, 0.08).translate(0, 1.7, 0), MAT.rubber), g, 0, 26.5, z * 1.1);
+        spinners.push({ mesh: hourH, rate: 0.05 }, { mesh: minH, rate: 0.6 }); // fast "toy time"
+      });
+      put(new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, L, 8).translate(0, -L / 2, 0), MAT.brass), arm, 0, 0, 0);
+      put(new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 0.7, 32).rotateX(Math.PI / 2), MAT.brass), arm, 0, -L, 0);
+    }
+    const P = {
+      arm, idx: i, L, phase, spinners, pivot: new THREE.Vector3(p.x, 20, p.z), ax: new THREE.Vector3(Math.cos(theta), 0, -Math.sin(theta)),
       r: 2.2, pos: new THREE.Vector3(), prev: new THREE.Vector3(), vel: new THREE.Vector3(), box: new THREE.Box3(), phi: 0, lastSign: 1
     };
-    this.updatePendulum(0, 0);
-    this.pend.prev.copy(this.pend.pos);
+    this.pendulums.push(P);
+    this.updatePendulum(P, 0, 0);
+    P.prev.copy(P.pos);
   }
 
-  updatePendulum(t, dt) {
-    const P = this.pend;
-    P.phi = 0.85 * Math.sin((TAU * t) / 3.6);
+  /** Returns true when the bob crosses the bottom of its swing (escapement tick). */
+  updatePendulum(P, t, dt) {
+    P.phi = 0.85 * Math.sin((TAU * t) / 3.6 + P.phase);
     P.arm.rotation.z = P.phi;
     P.prev.copy(P.pos);
     // Rz(phi) * (0,-L,0) = (L sin phi, -L cos phi, 0) in the gantry frame
-    P.pos.copy(P.pivot).addScaledVector(P.ax, this.pendL * Math.sin(P.phi));
-    P.pos.y = P.pivot.y - this.pendL * Math.cos(P.phi);
+    P.pos.copy(P.pivot).addScaledVector(P.ax, P.L * Math.sin(P.phi));
+    P.pos.y = P.pivot.y - P.L * Math.cos(P.phi);
     if (dt > 0) P.vel.subVectors(P.pos, P.prev).divideScalar(dt);
     P.box.min.set(P.pos.x - P.r, P.pos.y - P.r, P.pos.z - P.r); P.box.max.set(P.pos.x + P.r, P.pos.y + P.r, P.pos.z + P.r);
     const sign = Math.sign(P.phi) || 1; const crossed = sign !== P.lastSign; P.lastSign = sign;
-    // clock hands (fast "toy time")
-    this.hands.forEach((h, k) => { h.rotation.z = -(k % 2 === 0 ? t * 0.05 : t * 0.6); });
+    for (const s of P.spinners) s.mesh.rotation.z = -t * s.rate;
     return crossed;
   }
 
-  buildPencils() {
-    const tr = this.track, hw = tr.halfW, placements = [];
+  /** Barriers along both edges plus 2–5 stray pieces jutting into the lane (capsule colliders). */
+  buildBarriers() {
+    const tr = this.track, hw = tr.halfW, placements = [], design = this.theme.wall;
     const STEP = 11.8, samples = Math.round(STEP / tr.spacing), lenS = Math.round(11.4 / tr.spacing);
     [1, -1].forEach((sd) => {
       for (let i = 0; i < tr.N; i += samples) {
@@ -1502,109 +1973,167 @@ class World {
         placements.push({ cx: (a.x + b.x) / 2, cz: (a.z + b.z) / 2, yaw: Math.atan2(-(b.z - a.z), b.x - a.x) });
       }
     });
-    // Stray pencils jutting into the lane (also capsule colliders)
-    let strays = 0;
-    for (const f of [0.15, 0.5, 0.7, 0.88]) {
-      let i = Math.floor(f * tr.N); while (this.reserved(i, 18)) i = tr.wrap(i + 5);
-      const sd = strays % 2 ? 1 : -1, t = tr.tan[i], s = tr.side[i];
+    const r = design === 'blocks' ? 0.58 : 0.45, count = randInt(2, 5), sd0 = Math.random() < 0.5 ? 1 : -1;
+    for (let n = 0; n < count; n++) {
+      let i = Math.floor(((n + rand(0.25, 0.75)) / count) * tr.N) % tr.N, tries = 0;
+      while ((this.reserved(i, 18) || this.avoid.some((a) => Math.abs(tr.diff(a.idx, i)) < 30)) && tries++ < 100) i = tr.wrap(i + 5);
+      if (tries >= 100) continue;
+      const sd = n % 2 ? -sd0 : sd0, t = tr.tan[i], s = tr.side[i];
       const dir = new THREE.Vector3(t.x * 0.75 - s.x * sd * 0.66, 0, t.z * 0.75 - s.z * sd * 0.66).normalize();
       const c = tr.point(i, sd * (hw - 1.2));
       placements.push({ cx: c.x, cz: c.z, yaw: Math.atan2(-dir.z, dir.x) });
       const ax = c.x - dir.x * 5.5, az = c.z - dir.z * 5.5, bx = c.x + dir.x * 5.5, bz = c.z + dir.z * 5.5;
-      const box = new THREE.Box3(new THREE.Vector3(Math.min(ax, bx) - 0.5, 0, Math.min(az, bz) - 0.5), new THREE.Vector3(Math.max(ax, bx) + 0.5, 0.95, Math.max(az, bz) + 0.5));
-      this.statics.push({ kind: 'capsule', ax, az, bx, bz, r: 0.45, box, dmg: 1.2 });
+      const box = new THREE.Box3(new THREE.Vector3(Math.min(ax, bx) - r - 0.05, 0, Math.min(az, bz) - r - 0.05), new THREE.Vector3(Math.max(ax, bx) + r + 0.05, r * 2 + 0.05, Math.max(az, bz) + r + 0.05));
+      this.statics.push({ kind: 'capsule', ax, az, bx, bz, r, box, dmg: 1.2 });
       const inner = tr.point(i, sd * (hw - 4.5));
       this.avoid.push({ idx: tr.nearest(inner.x, inner.z), lat: sd * (hw - 3.5), r: 3.2 });
-      strays++;
     }
-    const n = placements.length;
-    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45, metalness: 0.1 });
-    const parts = [
-      new THREE.InstancedMesh(PENCIL.body, bodyMat, n),
-      new THREE.InstancedMesh(PENCIL.wood, new THREE.MeshStandardMaterial({ color: 0xe8c38a, roughness: 0.8 }), n),
-      new THREE.InstancedMesh(PENCIL.lead, new THREE.MeshStandardMaterial({ color: 0x303030, roughness: 0.4, metalness: 0.5 }), n),
-      new THREE.InstancedMesh(PENCIL.ferrule, MAT.chrome, n),
-      new THREE.InstancedMesh(PENCIL.eraser, new THREE.MeshStandardMaterial({ color: 0xf08aa0, roughness: 0.9 }), n)
-    ];
-    const palette = [0xf2c230, 0xf2c230, 0xc8372d, 0x2f6fb7, 0x3c9a4f].map((h) => new THREE.Color(h));
-    const d = new THREE.Object3D();
+    this.wallMeshes(placements);
+  }
+  /** Instanced barrier pieces, each ~11.4 long along its local +X, centred on the placement. */
+  wallMeshes(placements) {
+    const n = placements.length, d = new THREE.Object3D(), design = this.theme.wall;
+    let parts, palette, tint;
+    if (design === 'blocks') {
+      const per = 9, im = new THREE.InstancedMesh(new THREE.BoxGeometry(1.15, 1.15, 1.15), new THREE.MeshStandardMaterial({ map: blockTex(), roughness: 0.6 }), n * per);
+      const cols = [0xc8372d, 0x2f6fb7, 0xf2c230, 0x3c9a4f, 0xe8731c].map((h) => new THREE.Color(h));
+      placements.forEach((pl, k) => {
+        const cx = Math.cos(pl.yaw), sz = -Math.sin(pl.yaw);
+        for (let m = 0; m < per; m++) {
+          const x = -5.2 + m * 1.3;
+          d.position.set(pl.cx + cx * x, 0.575, pl.cz + sz * x); d.rotation.set(0, pl.yaw + rand(-0.15, 0.15), 0); d.updateMatrix();
+          im.setMatrixAt(k * per + m, d.matrix); im.setColorAt(k * per + m, cols[(k * per + m) % cols.length]);
+        }
+      });
+      im.castShadow = true; im.receiveShadow = true; this.add(im);
+      return;
+    }
+    if (design === 'crayon') {
+      const wax = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.75 });
+      parts = [
+        new THREE.InstancedMesh(new THREE.CylinderGeometry(0.44, 0.44, 9.6, 10).rotateZ(-Math.PI / 2).translate(-0.4, 0, 0), wax, n),
+        new THREE.InstancedMesh(new THREE.CylinderGeometry(0.14, 0.44, 1.2, 10).rotateZ(-Math.PI / 2).translate(5.0, 0, 0), wax, n),
+        new THREE.InstancedMesh(new THREE.CylinderGeometry(0.48, 0.48, 7, 10).rotateZ(-Math.PI / 2).translate(-0.9, 0, 0),
+          new THREE.MeshStandardMaterial({ map: crayonWrapTex(), roughness: 0.85 }), n)
+      ];
+      palette = [0xc8372d, 0xe8731c, 0xf2c230, 0x3c9a4f, 0x2f6fb7, 0x8a5cc4, 0xe85a8a];
+      tint = [0, 1, 2]; // every part takes the crayon colour
+    } else {
+      parts = [
+        new THREE.InstancedMesh(PENCIL.body, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45, metalness: 0.1 }), n),
+        new THREE.InstancedMesh(PENCIL.wood, new THREE.MeshStandardMaterial({ color: 0xe8c38a, roughness: 0.8 }), n),
+        new THREE.InstancedMesh(PENCIL.lead, new THREE.MeshStandardMaterial({ color: 0x303030, roughness: 0.4, metalness: 0.5 }), n),
+        new THREE.InstancedMesh(PENCIL.ferrule, MAT.chrome, n),
+        new THREE.InstancedMesh(PENCIL.eraser, new THREE.MeshStandardMaterial({ color: 0xf08aa0, roughness: 0.9 }), n)
+      ];
+      palette = [0xf2c230, 0xf2c230, 0xc8372d, 0x2f6fb7, 0x3c9a4f];
+      tint = [0];
+    }
+    const cols = palette.map((h) => new THREE.Color(h));
     placements.forEach((pl, k) => {
       d.position.set(pl.cx, 0.45, pl.cz); d.rotation.set(0, pl.yaw, 0); d.updateMatrix();
       parts.forEach((pm) => pm.setMatrixAt(k, d.matrix));
-      parts[0].setColorAt(k, palette[k % palette.length]);
+      tint.forEach((t) => parts[t].setColorAt(k, cols[k % cols.length]));
     });
-    parts.forEach((pm) => { pm.castShadow = true; pm.receiveShadow = true; scene.add(pm); });
+    parts.forEach((pm) => { pm.castShadow = true; pm.receiveShadow = true; this.add(pm); });
   }
 
+  /** 2–6 round obstacles, flush against alternating barriers (no gap behind for a car to wedge into). */
   buildCups() {
-    const tr = this.track, colors = [[0xa6e3ff, 0xff6fa8], [0xc8ffb0, 0x3c7dd9], [0xffe0a0, 0x8a4fd1], [0xffc0c0, 0x2fa37a]];
-    let k = 0;
-    // On-track cups are scaled down (they used to block nearly half the lane); collider scales with the mesh.
-    const S = 0.55, r = 2.3 * S;
-    for (const [f, side] of [[0.24, 1], [0.62, -1], [0.78, 1], [0.97, -1]]) {
-      let i = Math.floor(f * tr.N) % tr.N; while (this.reserved(i, 16)) i = tr.wrap(i + 6);
-      // Cups sit flush against the barrier: no car-sized slot behind them for a car to wedge into.
-      const lat = side * (tr.halfW - r - 0.15);
-      const p = tr.point(i, lat), [bc, lc] = colors[k++ % colors.length];
-      const cup = buildSippyCup(bc, lc); cup.position.copy(p); cup.scale.setScalar(S); cup.rotation.y = Math.random() * TAU; scene.add(cup);
-      this.statics.push({ kind: 'circle', x: p.x, z: p.z, r, box: new THREE.Box3(new THREE.Vector3(p.x - r, 0, p.z - r), new THREE.Vector3(p.x + r, 7.5 * S, p.z + r)), dmg: 1.2 });
+    const tr = this.track, r = 2.3 * 0.55, count = randInt(2, 6), sd0 = Math.random() < 0.5 ? 1 : -1;
+    for (let n = 0; n < count; n++) {
+      let i = Math.floor(((n + rand(0.2, 0.8)) / count) * tr.N) % tr.N, tries = 0;
+      while ((this.reserved(i, 16) || this.avoid.some((a) => Math.abs(tr.diff(a.idx, i)) < 16)) && tries++ < 100) i = tr.wrap(i + 6);
+      if (tries >= 100) continue;
+      const lat = (n % 2 ? -sd0 : sd0) * (tr.halfW - r - 0.15);
+      const p = tr.point(i, lat), { mesh, h } = buildCupObstacle(this.theme.cup, n);
+      mesh.position.copy(p); mesh.rotation.y = Math.random() * TAU; this.add(mesh);
+      this.statics.push({ kind: 'circle', x: p.x, z: p.z, r, box: new THREE.Box3(new THREE.Vector3(p.x - r, 0, p.z - r), new THREE.Vector3(p.x + r, h, p.z + r)), dmg: 1.2 });
       this.avoid.push({ idx: i, lat, r });
     }
   }
 
-  buildCoins() {
-    const tr = this.track;
-    const geo = new THREE.CylinderGeometry(0.9, 0.9, 0.18, 28);
-    const edge = new THREE.MeshStandardMaterial({ color: 0xc0c6cc, metalness: 1, roughness: 0.3 });
+  /** Material sets [edge, top, bottom] for the level's token look. */
+  tokenMaterials() {
+    const design = this.theme.token;
+    if (design === 'chip') return [0xc8372d, 0x1f4fb8, 0x1d7a3a, 0x222222].map((c) => {
+      const face = new THREE.MeshStandardMaterial({ map: chipFaceTex(c), roughness: 0.45 });
+      return [new THREE.MeshStandardMaterial({ map: chipEdgeTex(c), roughness: 0.45 }), face, face];
+    });
+    if (design === 'button') return [0xe85a8a, 0x3fa7d6, 0xf2c230, 0x8a5cc4].map((c) => {
+      const face = new THREE.MeshStandardMaterial({ map: buttonTex(c), roughness: 0.35 });
+      return [new THREE.MeshStandardMaterial({ color: new THREE.Color(c).multiplyScalar(0.75), roughness: 0.35 }), face, face];
+    });
     const face = new THREE.MeshStandardMaterial({ map: TEX.coin, metalness: 0.9, roughness: 0.3 });
-    for (let n = 0; n < 22; n++) {
+    return [[new THREE.MeshStandardMaterial({ color: 0xc0c6cc, metalness: 1, roughness: 0.3 }), face, face]];
+  }
+  /** 14–26 light, pushable tokens (same physics for coins, poker chips and buttons). */
+  buildCoins() {
+    const tr = this.track, geo = new THREE.CylinderGeometry(0.9, 0.9, 0.2, 28), sets = this.tokenMaterials();
+    this.tokenSets = sets; this.tokenGeo = geo;
+    const count = randInt(14, 26);
+    for (let n = 0; n < count; n++) {
       let i; do { i = (Math.random() * tr.N) | 0; } while (this.reserved(i, 10));
-      const p = tr.point(i, rand(-7, 7));
-      const mesh = new THREE.Mesh(geo, [edge, face, face]); mesh.castShadow = true; mesh.position.set(p.x, 0.09, p.z); scene.add(mesh);
+      const p = tr.point(i, rand(-1, 1) * (tr.halfW - 2));
+      const mesh = new THREE.Mesh(geo, sets[n % sets.length]); mesh.castShadow = true; mesh.position.set(p.x, 0.09, p.z); mesh.rotation.y = rand(0, TAU); this.add(mesh);
       this.bodies.push({ kind: 'coin', mesh, pos: p, vel: new THREE.Vector3(), r: 0.9, mass: 0.25, invMass: 4, idx: i, h: 0.2, spin: 0, box: new THREE.Box3(), quat: null });
     }
   }
 
+  /** 3–6 rolling balls (marbles, basketballs or billiard balls): radius 1.3, mass 2.5, keep rolling. */
   buildMarbles() {
-    const tr = this.track, geo = new THREE.SphereGeometry(1.3, 24, 16);
-    [200, 15, 120, 280, 45].forEach((hue, n) => {
-      const mat = new THREE.MeshPhysicalMaterial({ map: marbleTex(hue), roughness: 0.05, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.05 });
+    const tr = this.track, geo = new THREE.SphereGeometry(1.3, 24, 16), design = this.theme.ball;
+    const nums = shuffle(Array.from({ length: 15 }, (_, k) => k + 1));
+    const count = randInt(3, 6);
+    for (let n = 0; n < count; n++) {
+      let mat;
+      if (design === 'basketball') mat = new THREE.MeshStandardMaterial({ map: basketballTex(), roughness: 0.75 });
+      else if (design === 'billiard') mat = new THREE.MeshPhysicalMaterial({ map: billiardTex(nums[n]), roughness: 0.15, clearcoat: 1, clearcoatRoughness: 0.05 });
+      else { const t = marbleTex(rand(0, 360)); this.owned.push(t); mat = new THREE.MeshPhysicalMaterial({ map: t, roughness: 0.05, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.05 }); }
       let i; do { i = (Math.random() * tr.N) | 0; } while (this.reserved(i, 12));
       const p = tr.point(i, rand(-5, 5)); p.y = 1.3;
-      const mesh = new THREE.Mesh(geo, mat); mesh.castShadow = true; mesh.position.copy(p); scene.add(mesh);
+      const mesh = new THREE.Mesh(geo, mat); mesh.castShadow = true; mesh.position.copy(p); mesh.rotation.set(rand(0, TAU), rand(0, TAU), 0); this.add(mesh);
       const dir = n % 2 ? -1 : 1, t = tr.tan[i];
       this.bodies.push({ kind: 'marble', mesh, pos: p, vel: new THREE.Vector3(t.x * 9 * dir, 0, t.z * 9 * dir), r: 1.3, mass: 2.5, invMass: 0.4, idx: i, h: 2.6, box: new THREE.Box3(), quat: mesh.quaternion });
-    });
+    }
   }
 
+  /** Off-track clutter, sized to wherever this level's loop sits on the table. */
   buildDecor() {
-    const tr = this.track;
+    const tr = this.track, B = this.bounds;
     const farFromTrack = (x, z, m) => { const i = tr.nearest(x, z); const p = tr.pts[i]; return Math.hypot(p.x - x, p.z - z) > tr.halfW + m; };
-    // A stack of giant books
-    const bookCols = [0x7a1f1f, 0x1f4a7a, 0x2f6b3a];
+    const spot = (m, spread) => {
+      let x, z, tries = 0;
+      do { x = B.cx + rand(-1, 1) * (B.r + spread); z = B.cz + rand(-1, 1) * (B.r + spread); } while (!farFromTrack(x, z, m) && ++tries < 60);
+      return [x, z];
+    };
+    // A stack of giant books just outside the loop
+    const ang = rand(0, TAU), bx = B.cx + Math.cos(ang) * (B.r + 45), bz = B.cz + Math.sin(ang) * (B.r + 45);
+    const bookCols = shuffle([0x7a1f1f, 0x1f4a7a, 0x2f6b3a, 0x8a5c1a]);
     let y = 0;
-    bookCols.forEach((c, k) => {
-      const b = new THREE.Mesh(new THREE.BoxGeometry(40 - k * 3, 6, 28 - k * 2), [new THREE.MeshStandardMaterial({ color: 0xf2ead8, roughness: 0.9 }), new THREE.MeshStandardMaterial({ color: c, roughness: 0.6 }), new THREE.MeshStandardMaterial({ color: c, roughness: 0.6 })]);
-      b.position.set(175 + k * 2, y + 3, -40 + k); b.rotation.y = 0.2 * k; b.castShadow = b.receiveShadow = true; scene.add(b); y += 6;
-    });
-    // Off-track sippy cups and loose coins for clutter
-    for (let n = 0; n < 6; n++) {
-      let x, z, tries = 0; do { x = rand(-170, 170); z = rand(-150, 170); tries++; } while (!farFromTrack(x, z, 12) && tries < 40);
-      const cup = buildSippyCup([0xffd0e0, 0xd0f0ff, 0xfff0b0][n % 3], [0x3c7dd9, 0xff6fa8, 0x2fa37a][n % 3]);
-      cup.position.set(x, 0, z); cup.scale.setScalar(rand(1, 1.6)); scene.add(cup);
+    for (let k = 0; k < 3; k++) {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(40 - k * 3, 6, 28 - k * 2), [new THREE.MeshStandardMaterial({ color: 0xf2ead8, roughness: 0.9 }), new THREE.MeshStandardMaterial({ color: bookCols[k], roughness: 0.6 }), new THREE.MeshStandardMaterial({ color: bookCols[k], roughness: 0.6 })]);
+      b.position.set(bx + k * 2, y + 3, bz + k); b.rotation.y = ang + 0.2 * k; b.castShadow = b.receiveShadow = true; this.add(b); y += 6;
     }
-    const coinGeo = new THREE.CylinderGeometry(0.9, 0.9, 0.18, 24), coinMat = new THREE.MeshStandardMaterial({ color: 0xc7ccd1, metalness: 1, roughness: 0.3 });
+    // Giant versions of this level's cup look, and loose tokens
+    for (let n = 0; n < 6; n++) {
+      const [x, z] = spot(14, 50), { mesh } = buildCupObstacle(this.theme.cup, n + 1);
+      mesh.position.set(x, 0, z); mesh.scale.setScalar(rand(1.8, 2.9)); mesh.rotation.y = rand(0, TAU); this.add(mesh);
+    }
     for (let n = 0; n < 30; n++) {
-      let x, z; do { x = rand(-150, 150); z = rand(-130, 150); } while (!farFromTrack(x, z, 4));
-      const c = new THREE.Mesh(coinGeo, coinMat); c.position.set(x, 0.09 + (n % 4) * 0.18, z); scene.add(c);
+      const [x, z] = spot(4, 35);
+      const c = new THREE.Mesh(this.tokenGeo, this.tokenSets[n % this.tokenSets.length]); c.position.set(x, 0.1 + (n % 4) * 0.2, z); c.rotation.y = rand(0, TAU); this.add(c);
     }
   }
 
+  /** Per-frame animation. Returns the pendulums whose bob just passed the bottom (for the tick sound). */
   update(t, dt) {
     for (const p of this.pits) p.mat.opacity = 0.55 + 0.35 * Math.sin(t * 5);
-    this.padTex.offset.y = (t * 1.6) % 1; // chevrons scroll in the direction of travel
+    this.padTex.offset.y = (t * 1.6) % 1; // pad art scrolls in the direction of travel
     for (const b of this.boostPads) b.mat.opacity = 0.75 + 0.2 * Math.sin(t * 8 + b.idx);
-    return this.updatePendulum(t, dt);
+    const crossed = [];
+    for (const P of this.pendulums) if (this.updatePendulum(P, t, dt)) crossed.push(P);
+    return crossed;
   }
 }
 
@@ -1614,8 +2143,8 @@ class World {
    Positive steer increases h, which turns LEFT from the chase camera's view.
    ===================================================================== */
 const CAR = {
-  HX: 1.2, HZ: 2.45, HEIGHT: 1.9, ENGINE: 42, BASE_MAX: 36, BOOST_MAX: 54, BRAKE: 46, REVERSE: 16, REV_MAX: 10,
-  TURN: 2.5, GRIP: 9, AIR_GRIP: 0.3, GRAVITY: 34,
+  HX: 1.2, HZ: 2.45, HEIGHT: 1.9, ENGINE: 56, BASE_MAX: 47, BOOST_MAX: 68, BRAKE: 46, REVERSE: 16, REV_MAX: 10,
+  TURN: 2.8, GRIP: 9, AIR_GRIP: 0.3, GRAVITY: 34,
   RESPAWN: 1.5 // seconds wrecked after a blowout before the car is back on the road
 };
 
@@ -1721,7 +2250,7 @@ class Car {
       this.pos.x = px; this.pos.z = pz; this.vel.multiplyScalar(0.5);
     } else if (this.airborne) {
       this.vy -= CAR.GRAVITY * h; this.y += this.vy * h;
-      if (this.y <= g) { const impact = -this.vy; this.y = g; this.vy = 0; this.airborne = false; if (impact > 8) game.onLanding(this, impact); }
+      if (this.y <= g) { const impact = -this.vy; this.y = g; this.vy = 0; this.airborne = false; game.onLanding(this, impact); }
     } else if (g >= this.y - 0.25) {
       this.vy = (g - this.y) / h; this.y = g;   // follow the ground (ramp slope gives upward velocity)
     } else {
@@ -1751,8 +2280,8 @@ class Car {
     P.body.rotation.z = damp(P.body.rotation.z, rollT, 8, dt);
     P.body.position.y = Math.abs(Math.sin(game.time * 18 + this.number)) * 0.03 * clamp(Math.abs(this.vF) / 20, 0, 1);
     this.mesh.visible = this.invuln > 0 ? Math.floor(game.time * 12) % 2 === 0 : true;
-    const em = this.boost > 0 ? 0.35 : this.blown ? 0.0 : 0;
-    P.capMat.emissive.setRGB(em, em * 0.6, 0); P.shellMat.emissive.setRGB(em, em * 0.6, 0);
+    // No body glow while boosting: an orange emissive washed every car's paint out to gold.
+    // The exhaust sparks (Game.update) are the boost cue.
     const dull = this.blown ? 0.35 : 1;
     P.capMat.color.setScalar(dull); P.shellMat.color.setScalar(dull);
   }
@@ -1805,55 +2334,102 @@ class AIBrain {
     }
 
     // --- racing line ---
-    const la = Math.max(4, Math.round((7 + Math.abs(vF) * 0.55) / tr.spacing));
+    const W = game.world, hw = tr.halfW, sp = tr.spacing, v = Math.max(Math.abs(vF), 4), edge = hw - 2.2;
+    const la = Math.max(4, Math.round((8 + v * 0.5) / sp));
     const ti = tr.wrap(car.idx + la);
-    let lane = p.lane + Math.sin(game.time * 0.35 + this.phase) * p.weave;
-    if (p.aggression > 0) {
-      for (const o of game.cars) {
-        if (o === car || o.blown) continue;
-        const d = tr.diff(o.idx, car.idx);
-        if (d > 0 && d * tr.spacing < 22) { lane = lerp(lane, tr.lateral(o.pos.x, o.pos.z, o.idx), p.aggression); break; }
-      }
-    }
-    for (const ob of game.world.avoid) {
-      const d = tr.diff(ob.idx, car.idx);
-      if (d > 0 && d < la * 2.4) {
-        const gap = ob.r + 2.6;
-        if (Math.abs(lane - ob.lat) < gap) {
-          // pass on the side with room for the car; never squeeze between an obstacle and the barrier
-          let dir = lane >= ob.lat ? 1 : -1;
-          if (Math.abs(ob.lat + dir * gap) > tr.halfW - 2.2) dir = -dir;
-          lane = ob.lat + dir * gap;
-        }
-      }
-    }
-    // dodge rolling marbles that are close ahead
-    for (const b of game.world.bodies) {
-      if (b.kind !== 'marble') continue;
-      const d = tr.diff(b.idx, car.idx);
-      if (d > 0 && d < la * 1.8) {
-        const bl = tr.lateral(b.pos.x, b.pos.z, b.idx), gap = b.r + 3;
-        if (Math.abs(lane - bl) < gap) lane = bl + (lane >= bl ? 1 : -1) * gap;
-      }
-    }
-    // steer toward an upcoming boost pad (unless dodging something nearer)
-    for (const pad of game.world.boostPads) {
+    // Late-apex line: drift toward the inside of the next corner (scurv > 0 means the inside is +lat),
+    // harder for sharper corners; personality lane and weave only matter on the straights.
+    let sc = 0;
+    for (let k = la, end = la + Math.round(40 / sp); k < end; k += 2) { const c = tr.scurv[tr.wrap(car.idx + k)]; if (Math.abs(c) > Math.abs(sc)) sc = c; }
+    const apexW = clamp(Math.abs(sc) * 22, 0, 0.85);
+    let lane = lerp(p.lane + Math.sin(game.time * 0.35 + this.phase) * p.weave, Math.sign(sc) * (hw - 3), apexW);
+    // steer toward an upcoming boost pad (dodges below override it)
+    for (const pad of W.boostPads) {
       const d = tr.diff(pad.idx, car.idx);
       if (d > 0 && d < la * 3) { lane = lerp(lane, pad.lat, 0.6); break; }
     }
-    lane = clamp(lane, -tr.halfW + 2.2, tr.halfW - 2.2);
-    const tp = tr.point(ti, lane);
+    const flipIfWall = (target, from, gap) => { let dir = target >= from ? 1 : -1; if (Math.abs(from + dir * gap) > edge) dir = -dir; return from + dir * gap; };
+    for (const o of game.cars) {
+      if (o === car || o.blown) continue;
+      const d = tr.diff(o.idx, car.idx) * sp;
+      if (d <= 0 || d > 16) continue;
+      const ol = tr.lateral(o.pos.x, o.pos.z, o.idx);
+      if (p.aggression > 0) { lane = lerp(lane, ol, p.aggression); break; }           // blockers / rammers follow
+      if (Math.abs(lane - ol) < 3.4 && o.vF < vF - 1) { lane = flipIfWall(lane, ol, 3.8); break; } // others overtake
+    }
+    for (const ob of W.avoid) {
+      const d = tr.diff(ob.idx, car.idx);
+      if (d > 0 && d < la * 2.4) {
+        const gap = ob.r + 2.6;
+        // pass on the side with room for the car; never squeeze between an obstacle and the barrier
+        if (Math.abs(lane - ob.lat) < gap) lane = flipIfWall(lane, ob.lat, gap);
+      }
+    }
+    // dodge rolling balls where they will be when we get there, not where they are now
+    for (const b of W.bodies) {
+      if (b.kind !== 'marble') continue;
+      const d = tr.diff(b.idx, car.idx);
+      if (d > 0 && d < la * 2.2) {
+        const s = tr.side[b.idx], tA = clamp((d * sp) / v, 0, 1.5);
+        const bl = clamp(tr.lateral(b.pos.x, b.pos.z, b.idx) + (b.vel.x * s.x + b.vel.z * s.z) * tA, -hw, hw), gap = b.r + 3;
+        if (Math.abs(lane - bl) < gap) lane = flipIfWall(lane, bl, gap);
+      }
+    }
+    // Pendulums: predict where the bob is (and whether it is low enough to hit) while we pass under it,
+    // then take the lane with the most clearance; if no lane is clear, ease off and let it swing past.
+    let wait = false;
+    for (const P of W.pendulums) {
+      const d = tr.diff(P.idx, car.idx) * sp;
+      if (d <= -3 || d > 75) continue;
+      const tA = Math.max(0, d) / v, sgn = Math.sign(P.ax.x * tr.side[P.idx].x + P.ax.z * tr.side[P.idx].z) || 1;
+      let bestL = lane, bestS = -Infinity, bestC = 0;
+      for (let c = -edge; c <= edge + 1e-6; c += 1) {
+        let clear = 6;
+        for (let t = tA - 0.35; t <= tA + 0.35; t += 0.07) {
+          const phi = 0.85 * Math.sin((TAU * (game.time + t)) / 3.6 + P.phase);
+          if (20 - P.L * Math.cos(phi) - P.r > CAR.HEIGHT + 0.3) continue; // bob is above the car
+          clear = Math.min(clear, Math.abs(c - sgn * P.L * Math.sin(phi)) - (P.r + CAR.HX + 0.6));
+        }
+        const score = Math.min(clear, 3) - 0.06 * Math.abs(c - lane);
+        if (score > bestS) { bestS = score; bestL = c; bestC = clear; }
+      }
+      lane = bestL;
+      if (bestC < 0 && d > 6 && d < 40) wait = true;
+      break;
+    }
+    lane = clamp(lane, -edge, edge);
+    // smooth lane changes so the car doesn't twitch between targets
+    this.lane = this.lane === undefined ? lane : damp(this.lane, lane, 6, dt);
+    const tp = tr.point(ti, this.lane);
     const desired = Math.atan2(tp.x - car.pos.x, tp.z - car.pos.z);
     const diff = wrapAngle(desired - car.heading);
 
     if (this.reverseT > 0) { this.reverseT -= dt; inp.brake = 1; inp.steer = -Math.sign(diff); return; }
-    inp.steer = clamp(diff * 2.6, -1, 1);
+    inp.steer = clamp(diff * 3.2, -1, 1);
 
-    let maxC = 0;
-    for (let k = 0; k < la * 2; k += 3) maxC = Math.max(maxC, tr.curv[tr.wrap(car.idx + k)]);
-    let targetSpd = CAR.BASE_MAX * p.speed * clamp(1 - maxC * p.caution, 0.45, 1);
+    // --- speed ---
+    // Corner speed from the car's real turn limit: v·curv ≤ TURN·(1 − 0.35·v/BOOST_MAX) → v ≤ TURN / (curv + 0.0162),
+    // scaled by a personality margin. Then brake early enough: allowed now = √(v_corner² + 2·a·distance).
+    const margin = clamp(1.0 - p.caution * 0.03, 0.62, 0.85);
+    const brakeA = CAR.BRAKE * 0.55;
+    let targetSpd = CAR.BASE_MAX * p.speed * (car.boost > 0 ? 1.4 : 1);
+    for (let k = 0, end = Math.round(80 / sp); k < end; k += 2) {
+      const c = tr.curv[tr.wrap(car.idx + k)];
+      if (c < 0.004) continue;
+      const vc = (margin * CAR.TURN) / (c + (CAR.TURN * 0.35) / CAR.BOOST_MAX);
+      targetSpd = Math.min(targetSpd, Math.sqrt(vc * vc + 2 * brakeA * k * sp));
+    }
+    if (wait) targetSpd = Math.min(targetSpd, 10);
+    // Casual-friendly pacing: rivals well ahead of the player lift off; casual mode runs them a touch slower overall.
+    const pl = game.player;
+    if (!car.isPlayer && !game.attract) {
+      const lead = car.progress - pl.progress;
+      if (lead > 25 / sp) targetSpd *= clamp(1 - (lead * sp - 25) / 200, 0.8, 1);
+      if (game.casual) targetSpd *= 0.93;
+    }
     if (game.state === 'finished' && car.finished) targetSpd *= 0.6;
-    if (vF < targetSpd) inp.throttle = 1; else if (vF > targetSpd + 4) inp.brake = 0.7;
+    if (vF < targetSpd - 0.5) inp.throttle = 1;
+    else if (vF > targetSpd + 2) inp.brake = clamp((vF - targetSpd) / 8, 0.3, 1);
     if (Math.abs(diff) > 1.2 && vF > 15) { inp.throttle = 0; inp.brake = 0.5; }
 
     if (racing && Math.abs(vF) < 1.2 && car.tension > 0) {
@@ -2034,8 +2610,7 @@ function resolveContact(A, B, nx, nz, depth, e, mu, cx, cz) {
    ===================================================================== */
 class Game {
   constructor() {
-    this.track = new Track(TRACK_CTRL, TRACK_HALF_W);
-    this.world = new World(this.track);
+    this.newLevel();
     this.sparks = new ParticleSystem(QUALITY.sparks, { additive: true, size: 0.45, gravity: -24, drag: 1.2 });
     this.smoke = new ParticleSystem(QUALITY.smoke, { additive: false, size: 2.2, gravity: 2.5, drag: 2.5 });
     this.gears = new GearDebris(60);
@@ -2052,6 +2627,14 @@ class Game {
   }
 
   /* ---------- state transitions ---------- */
+  /** Throws away the current level and builds a new random track with a random mix of object looks. */
+  newLevel() {
+    if (this.world) this.world.dispose();
+    const lv = generateLevel();
+    this.track = new Track(lv.ctrl, TRACK_HALF_W, lv.u0);
+    this.world = new World(this.track, randomTheme());
+    if (this.ui) this.ui.buildMinimap();
+  }
   placeAttract() {
     const tr = this.track;
     this.cars.forEach((c, k) => {
@@ -2068,13 +2651,15 @@ class Game {
     this.cars.forEach((c, k) => {
       c.reset();
       c.idx = tr.wrap(tr.N - 8 - Math.floor(k / 2) * 9);
-      const p = tr.point(c.idx, k % 2 ? -4 : 4); c.pos.copy(p); c.heading = tr.heading(c.idx);
+      const p = tr.point(c.idx, k % 2 ? -5 : 5); c.pos.copy(p); c.heading = tr.heading(c.idx);
       c.brain = c.isPlayer ? null : new AIBrain(c, RIVALS.find((r) => r.name === c.name).profile);
       c.updateBasis(); c.updateBox();
     });
   }
-  startRace() {
+  /** fresh = build a new level first (Race Again, Restart). From the menu the previewed level is already fresh. */
+  startRace(fresh = false) {
     sound.init();
+    if (fresh) this.newLevel();
     this.attract = false; this.paused = false;
     this.casual = this.ui.casualBox.checked;
     document.body.classList.toggle('casual', this.casual);
@@ -2091,6 +2676,7 @@ class Game {
   }
   toMenu() {
     this.state = 'menu'; this.attract = true; this.paused = false;
+    this.newLevel(); // the menu previews the next race's track
     this.placeAttract(); this.ui.show('menu'); sound.setMotor(0, false, false);
     if (sound.ctx) sound.resume();
   }
@@ -2194,18 +2780,27 @@ class Game {
     if (car.isPlayer) this.ui.message('BACK ON TRACK');
   }
   onLanding(car, impact) {
+    // Landing a ramp jump pays off: a short boost plus a forward kick (only real jumps, not tiny hops).
+    if (impact > 4 && !car.blown && car.stall <= 0) {
+      car.boost = Math.max(car.boost, 0.9);
+      const vF = car.vel.dot(car.az);
+      if (vF > 0) car.vel.addScaledVector(car.az, clamp(CAR.BOOST_MAX - vF, 0, 8));
+      if (car.isPlayer) { this.fovKick = Math.max(this.fovKick, 10); sound.boost(); }
+    }
+    if (impact <= 8) return;
     this.sparks.emit(car.pos.x, car.y + 0.2, car.pos.z, 10, { speed: 6, up: 2, life: 0.4 });
     sound.clang(impact / 40, car.isPlayer ? 0.7 : 0.5 * this.audibility(car.pos.x, car.pos.z));
     if (car.isPlayer) this.shake = Math.max(this.shake, impact / 50);
   }
   onImpact(car, speed, x, y, z, kind, dmgMul = 1) {
     if (speed < 2) return;
+    speed *= 36 / CAR.BASE_MAX; // damage tuned at the old 36 top speed: a faster car must not crumple more
     // Tin Integrity loss per impact (closing speed in units/s). Tuned so a typical car blows out ~0-1 times per race.
     const dmg = kind === 'car' ? Math.max(0, speed - 7) * 0.75
       : kind === 'wall' ? Math.max(0, speed - 10) * 0.5
       : kind === 'static' ? Math.max(0, speed - 6) * 0.7 * dmgMul
       : kind === 'marble' ? Math.max(0, speed - 6) * 0.6
-      : kind === 'pendulum' ? 8 + speed * 0.4 : 0;
+      : kind === 'pendulum' ? 4 + speed * 0.3 : 0;
     if (this.state === 'racing' && !this.casual) car.tension = Math.max(0, car.tension - speed * 0.18); // collision friction drains the spring
     this.damage(car, dmg);
     if (kind !== 'coin') this.sparks.emit(x, y, z, Math.round(clamp(speed * 1.6, 4, 40)), { speed: 6 + speed * 0.4, up: 3, life: 0.45 });
@@ -2313,10 +2908,11 @@ class Game {
     }
   }
   collide() {
-    const cars = this.cars, W = this.world, P = W.pend;
+    const cars = this.cars, W = this.world;
     // car <-> car
     for (let i = 0; i < cars.length; i++) for (let j = i + 1; j < cars.length; j++) {
       const a = cars[i], b = cars[j];
+      if (a.invuln > 0 || b.invuln > 0) continue; // blinking cars are ghosts: protection must actually protect
       if (!a.box.intersectsBox(b.box) || !obbObb(a, b, HIT)) continue;
       const v = resolveContact(a, b, HIT.nx, HIT.nz, HIT.depth, 0.55, 0.3, HIT.px, HIT.pz);
       if (v > 2) { this.onImpact(a, v, HIT.px, a.y + 0.8, HIT.pz, 'car'); this.onImpact(b, v, HIT.px, b.y + 0.8, HIT.pz, 'car'); }
@@ -2345,10 +2941,12 @@ class Game {
         if (b.kind === 'coin') b.spin += v * 2;
         if (v > 2) this.onImpact(car, v, HIT.px, car.y + 0.5, HIT.pz, b.kind);
       }
-      // car <-> pendulum bob (kinematic)
-      if (car.box.intersectsBox(P.box) && obbCircle(car, P.pos.x, P.pos.z, P.r, HIT)) {
+      // car <-> pendulum bobs (kinematic)
+      for (const P of W.pendulums) {
+        if (car.invuln > 0) break; // blinking cars pass under the bob untouched
+        if (!car.box.intersectsBox(P.box) || !obbCircle(car, P.pos.x, P.pos.z, P.r, HIT)) continue;
         const v = resolveContact(car, { invMass: 0, vel: P.vel, pos: P.pos }, HIT.nx, HIT.nz, HIT.depth, 0.9, 0.1, HIT.px, HIT.pz);
-        if (v > 1) { car.vel.addScaledVector(new THREE.Vector3(-HIT.nx, 0, -HIT.nz), 6); this.onImpact(car, v + 6, HIT.px, car.y + 1, HIT.pz, 'pendulum'); }
+        if (v > 1) { car.vel.addScaledVector(new THREE.Vector3(-HIT.nx, 0, -HIT.nz), 4); this.onImpact(car, v + 4, HIT.px, car.y + 1, HIT.pz, 'pendulum'); }
       }
       // car <-> ramp flanks & back wall (the low front edge stays drivable)
       for (const r of W.ramps) this.rampCollide(car, r);
@@ -2373,7 +2971,8 @@ class Game {
         const dx = cx - a.pos.x, dz = cz - a.pos.z, d = Math.hypot(dx, dz), rr = a.r + s.r;
         if (d < rr && d > 1e-6) resolveContact(a, STATIC_BODY, dx / d, dz / d, rr - d, 0.7, 0.05, cx, cz);
       }
-      if (a.kind === 'marble' && a.box.intersectsBox(P.box)) {
+      if (a.kind === 'marble') for (const P of W.pendulums) {
+        if (!a.box.intersectsBox(P.box)) continue;
         const dx = P.pos.x - a.pos.x, dz = P.pos.z - a.pos.z, d = Math.hypot(dx, dz), rr = a.r + P.r;
         if (d < rr && d > 1e-6) resolveContact(a, { invMass: 0, vel: P.vel, pos: P.pos }, dx / d, dz / d, rr - d, 0.9, 0, a.pos.x, a.pos.z);
       }
@@ -2460,7 +3059,7 @@ class Game {
     }
 
     // hazards
-    if (this.world.update(this.time, dt)) sound.tick(0.6 * this.audibility(this.world.pend.pos.x, this.world.pend.pos.z));
+    for (const P of this.world.update(this.time, dt)) sound.tick(0.6 * this.audibility(P.pos.x, P.pos.z));
 
     // physics sub-steps
     const n = Math.max(1, Math.ceil(dt / (1 / 120))), h = dt / n;
@@ -2505,16 +3104,19 @@ class Game {
   updateCamera(dt) {
     let focus;
     if (this.attract) {
-      const a = this.time * 0.06;
-      camera.position.set(Math.cos(a) * 190, 95, Math.sin(a) * 190);
-      camera.lookAt(0, 0, 10);
+      // orbit sized to the current level (the classic loop gave R ≈ 190)
+      const B = this.world.bounds, a = this.time * 0.06, R = B.r * 1.3 + 45;
+      camera.position.set(B.cx + Math.cos(a) * R, R * 0.5, B.cz + Math.sin(a) * R);
+      camera.lookAt(B.cx, 0, B.cz);
       camera.fov = damp(camera.fov, 55, 3, dt);
-      focus = new THREE.Vector3(0, 0, 0);
+      focus = new THREE.Vector3(B.cx, 0, B.cz);
     } else {
       const c = this.player;
       this.camYaw += wrapAngle(c.heading - this.camYaw) * (1 - Math.exp(-5 * dt));
       const portrait = camera.aspect < 1;
-      const back = portrait ? 12 : 9.5, up = portrait ? 5.5 : 4.4;
+      // lower and slightly further back at speed: more road rushing past the lens
+      const sp01 = clamp(Math.abs(c.vF) / CAR.BASE_MAX, 0, 1.4);
+      const back = (portrait ? 12 : 9.5) + sp01 * 1.2, up = (portrait ? 5.5 : 4.4) - sp01 * 0.7;
       const desired = new THREE.Vector3(c.pos.x - Math.sin(this.camYaw) * back, c.y + up, c.pos.z - Math.cos(this.camYaw) * back);
       camera.position.lerp(desired, 1 - Math.exp(-7 * dt));
       const look = new THREE.Vector3(c.pos.x + c.az.x * 5, c.y + 1.4, c.pos.z + c.az.z * 5);
@@ -2525,7 +3127,7 @@ class Game {
       }
       camera.lookAt(look);
       this.fovKick = damp(this.fovKick, 0, 2.2, dt);
-      const target = (portrait ? 74 : 62) + Math.abs(c.vF) * 0.28 + this.fovKick;
+      const target = (portrait ? 74 : 62) + Math.abs(c.vF) * 0.36 + this.fovKick;
       camera.fov = damp(camera.fov, target, 6, dt);
       focus = c.pos;
     }
@@ -2571,8 +3173,8 @@ class UI {
     this.casualBox = casual;
     // buttons
     $('btn-start').onclick = () => game.startRace();
-    $('btn-again').onclick = () => game.startRace();
-    $('btn-restart').onclick = () => game.startRace();
+    $('btn-again').onclick = () => game.startRace(true);
+    $('btn-restart').onclick = () => game.startRace(true);
     $('btn-resume').onclick = () => game.resume();
     $('btn-menu-p').onclick = () => game.toMenu();
     $('btn-menu-r').onclick = () => game.toMenu();
@@ -2624,7 +3226,7 @@ class UI {
     this.game.world.pits.forEach((p) => { const [x, y] = this.toMap(tr.pts[p.idx].x, tr.pts[p.idx].z); g.fillStyle = '#ffd060'; g.beginPath(); g.arc(x, y, 5, 0, TAU); g.fill(); });
     this.game.world.boostPads.forEach((b) => { const p = tr.point(b.idx, b.lat), [x, y] = this.toMap(p.x, p.z); g.fillStyle = '#ff8a2a'; g.beginPath(); g.arc(x, y, 3.5, 0, TAU); g.fill(); });
     const s0 = tr.pts[0], [sx, sy] = this.toMap(s0.x, s0.z); g.fillStyle = '#fff'; g.fillRect(sx - 4, sy - 4, 8, 8);
-    const pe = tr.pts[this.game.world.special.pend], [px, py] = this.toMap(pe.x, pe.z); g.fillStyle = '#c8372d'; g.fillRect(px - 3, py - 6, 6, 12);
+    this.game.world.pendulums.forEach((P) => { const pe = tr.pts[P.idx], [px, py] = this.toMap(pe.x, pe.z); g.fillStyle = '#c8372d'; g.fillRect(px - 3, py - 6, 6, 12); });
     this.mapBase = off;
   }
   drawMinimap() {
