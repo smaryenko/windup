@@ -2120,7 +2120,15 @@ class World {
       return [x, z];
     };
     // A stack of giant books just outside the loop
-    const ang = rand(0, TAU), bx = B.cx + Math.cos(ang) * (B.r + 45), bz = B.cz + Math.sin(ang) * (B.r + 45);
+    // The stack is ~40×28, so its centre must be ≥ 26 units clear of the road edge. Irregular loops reach
+    // past their bounding radius in places, so test candidate spots instead of trusting a fixed offset.
+    let ang = 0, bx = 0, bz = 0;
+    for (let t = 0; t < 80; t++) {
+      ang = rand(0, TAU);
+      const r = B.r + 45 + t * 2;
+      bx = B.cx + Math.cos(ang) * r; bz = B.cz + Math.sin(ang) * r;
+      if (farFromTrack(bx, bz, 26)) break;
+    }
     const bookCols = shuffle([0x7a1f1f, 0x1f4a7a, 0x2f6b3a, 0x8a5c1a]);
     let y = 0;
     for (let k = 0; k < 3; k++) {
@@ -2197,8 +2205,8 @@ const DAMAGE = {
  * AHEAD slows rivals leading the player; BEHIND speeds up rivals trailing them by the mirror amount.
  */
 const CATCH_UP = {
-  AHEAD: [[50, 0.75], [40, 0.8], [30, 0.85], [20, 0.90], [10, 0.95]],
-  BEHIND: [[50, 1.5], [40, 1.25], [30, 1.10], [20, 1.05], [10, 1.02]],
+  AHEAD: [[50, 0.70], [40, 0.75], [30, 0.80], [20, 0.85], [10, 0.90]],
+  BEHIND: [[50, 1.3], [40, 1.20], [30, 1.15], [20, 1.1], [10, 1.01]],
   EASE: 1.5 // rate (1/s) at which the multiplier moves toward the current tier
 };
 
