@@ -2207,6 +2207,8 @@ class Car {
     let maxSpd = CAR.BASE_MAX * (0.78 + 0.22 * tn) * (this.profile ? this.profile.speed : 1);
     if (this.boost > 0) maxSpd = CAR.BOOST_MAX;
     if (game.casual) maxSpd *= CASUAL_SPEED; // calmer, steadier cars in casual
+    // catch-up help: a rival more than 50 units ahead of the player has its top speed (and boost) cut by 8%
+    if (!this.isPlayer && !game.attract && (this.progress - game.player.progress) * game.track.spacing > 50) maxSpd *= 0.92;
     const thr = canDrive ? inp.throttle : 0;
 
     if (!this.airborne) {
