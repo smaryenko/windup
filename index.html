@@ -285,7 +285,7 @@
   <div class="panel" style="max-width:720px">
     <h2 class="title" style="font-size:clamp(30px,6vw,52px)">RACE RESULTS</h2>
     <p class="subtitle" id="result-line"></p>
-    <table class="results"><thead><tr><th>#</th><th>Racer</th><th>Time</th><th>Best lap</th><th>Snaps</th></tr></thead>
+    <table class="results"><thead><tr><th>#</th><th>Racer</th><th>Time</th><th>Best lap</th><th>Top speed</th></tr></thead>
       <tbody id="results-body"></tbody></table>
     <div class="btn-row">
       <button class="tin-btn" id="btn-again">RACE AGAIN</button>
@@ -2239,7 +2239,7 @@ class Car {
     Object.assign(this, {
       tension: 0, hp: 100, stall: 0, blown: false, blownT: 0, invuln: 0, boost: 0, windSession: false, windHold: 0,
       lap: -1, maxLap: -1, idx: 0, progress: 0, finished: false, finishTime: Infinity, lapStart: 0, bestLap: Infinity,
-      snaps: 0, wrongWayT: 0, lastHit: 0, lowHpT: 0, yawVel: 0, vy: 0, y: 0, airborne: false, onPit: false, onPad: false
+      snaps: 0, topSpeed: 0, wrongWayT: 0, lastHit: 0, lowHpT: 0, yawVel: 0, vy: 0, y: 0, airborne: false, onPit: false, onPad: false
     });
     this.vel.set(0, 0, 0);
     this.parts.body.rotation.set(0, 0, 0);
@@ -3178,7 +3178,10 @@ class Game {
       this.collide();
       for (const c of this.cars) { c.updateBasis(); c.updateBox(); }
     }
-    for (const c of this.cars) this.updateProgress(c);
+    for (const c of this.cars) {
+      this.updateProgress(c);
+      if (this.state === 'racing' && !c.finished) c.topSpeed = Math.max(c.topSpeed, c.vF); // results table
+    }
 
     // ambient effects
     for (const c of this.cars) {
@@ -3396,7 +3399,7 @@ class UI {
     this.el.resLine.textContent = place === 1 ? 'Champion of the tabletop! The gold key is yours.' : `You placed ${ordinal(place)}. Wind tighter next time!`;
     this.el.resBody.innerHTML = list.map((c, i) => {
       const time = c.finished ? fmtTime(c.finishTime) : `Lap ${clamp(c.lap + 1, 1, LAPS)}/${LAPS}`;
-      return `<tr class="${c.isPlayer ? 'me' : ''}"><td>${i + 1}</td><td><span class="swatch" style="display:inline-block;vertical-align:middle;background:#${new THREE.Color(c.color).getHexString()}"></span> #${c.number} ${c.name}</td><td>${time}</td><td>${fmtTime(c.bestLap)}</td><td>${c.snaps}</td></tr>`;
+      return `<tr class="${c.isPlayer ? 'me' : ''}"><td>${i + 1}</td><td><span class="swatch" style="display:inline-block;vertical-align:middle;background:#${new THREE.Color(c.color).getHexString()}"></span> #${c.number} ${c.name}</td><td>${time}</td><td>${fmtTime(c.bestLap)}</td><td>${Math.round(c.topSpeed * 2.2)} mph</td></tr>`;
     }).join('');
     this.show('results');
   }
