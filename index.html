@@ -392,6 +392,7 @@ window.addEventListener('touchstart', enableTouchMode, { once: true, passive: tr
 
 const LAPS = 3;
 const TRACK_HALF_W = 10.25;
+const CASUAL_SPEED = 0.88; // casual mode: top / boost speed and boost kicks scaled down 12%
 
 /* =====================================================================
    2. PROCEDURAL AUDIO — SoundManager (Web Audio API only)
@@ -2205,6 +2206,7 @@ class Car {
     const canDrive = !this.blown && this.stall <= 0 && this.tension > 0;
     let maxSpd = CAR.BASE_MAX * (0.78 + 0.22 * tn) * (this.profile ? this.profile.speed : 1);
     if (this.boost > 0) maxSpd = CAR.BOOST_MAX;
+    if (game.casual) maxSpd *= CASUAL_SPEED; // calmer, steadier cars in casual
     const thr = canDrive ? inp.throttle : 0;
 
     if (!this.airborne) {
@@ -2221,7 +2223,7 @@ class Car {
       if (this.blown || this.stall > 0) vF *= Math.exp(-5 * h); // disabled: coast to a halt
       const roll = (thr > 0 ? 0.6 : 3.2) + Math.abs(vF) * 0.04;
       if (Math.abs(vF) < roll * h) vF = 0; else vF -= Math.sign(vF) * roll * h;
-      if (vF > maxSpd) vF = damp(vF, maxSpd, 1.5, h);
+      if (vF > maxSpd) vF = damp(vF, maxSpd, game.casual ? 3 : 1.5, h);
     }
     const grip = this.airborne ? CAR.AIR_GRIP : CAR.GRIP;
     vS *= Math.exp(-grip * h);
@@ -2750,13 +2752,16 @@ class Game {
     car.windSession = false;
     if (car.tension >= 85 && car.tension <= 95) {
       car.boost = 1.6;
-      car.vel.addScaledVector(car.az, 16);
+      car.vel.addScaledVector(car.az, clamp(this.boostMax() - car.vel.dot(car.az), 0, 16));
       this.smoke.emit(car.pos.x - car.az.x * 2.5, car.y + 0.6, car.pos.z - car.az.z * 2.5, 10, { speed: 3, up: 1, color: [0.85, 0.8, 0.7], life: 0.8 });
       if (car.isPlayer) { this.fovKick = 24; sound.boost(); this.ui.message('PERFECT WIND! BOOST!'); vibrate(40); }
     } else if (car.isPlayer && car.tension > 0) {
       this.ui.message(`${Math.round(car.tension)}% wound`);
     }
   }
+
+  speedScale() { return this.casual ? CASUAL_SPEED : 1; }
+  boostMax() { return CAR.BOOST_MAX * this.speedScale(); }
 
   /* ---------- damage ---------- */
   damage(car, amt) {
@@ -2804,7 +2809,7 @@ class Game {
     if (impact > 4 && !car.blown && car.stall <= 0) {
       car.boost = Math.max(car.boost, 0.9);
       const vF = car.vel.dot(car.az);
-      if (vF > 0) car.vel.addScaledVector(car.az, clamp(CAR.BOOST_MAX - vF, 0, 8));
+      if (vF > 0) car.vel.addScaledVector(car.az, clamp(this.boostMax() - vF, 0, 8 * this.speedScale()));
       if (car.isPlayer) { this.fovKick = Math.max(this.fovKick, 10); sound.boost(); }
     }
     if (impact <= 8) return;
@@ -3022,7 +3027,7 @@ class Game {
   padBoost(car) {
     car.boost = Math.max(car.boost, 1.3);           // raises top speed to BOOST_MAX and adds thrust (see Car.step)
     const vF = car.vel.dot(car.az);
-    if (vF > 0) car.vel.addScaledVector(car.az, clamp(CAR.BOOST_MAX - vF, 0, 12)); // instant kick, capped at boost top speed
+    if (vF > 0) car.vel.addScaledVector(car.az, clamp(this.boostMax() - vF, 0, 12 * this.speedScale())); // instant kick, capped at boost top speed
     this.sparks.emit(car.pos.x - car.az.x * 2.5, car.y + 0.4, car.pos.z - car.az.z * 2.5, 14, { speed: 5, up: 2, color: [1, 0.7, 0.2], life: 0.4 });
     if (car.isPlayer) { this.fovKick = Math.max(this.fovKick, 14); sound.boost(); vibrate(25); }
   }
