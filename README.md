@@ -15,7 +15,7 @@ A 1950s clockwork tin-toy racing game on an oversized wooden tabletop. The whole
 | Wind spring | Space (tap rapidly) | WIND (big brass button) |
 | Pause | P / Esc | II (top right) |
 
-Menu options (remembered in `localStorage`): Music, Sound FX, Auto-Gas (touch), **Casual: no wind-up**.
+Menu options (remembered in `localStorage`): Music, Sound FX, **Casual: no wind-up**.
 
 ## Rules in short
 

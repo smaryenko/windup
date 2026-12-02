@@ -6,7 +6,7 @@
 
   Controls
     Desktop : W/↑ gas · S/↓ brake/reverse · A/D or ←/→ steer · SPACE wind · P/Esc pause
-    Mobile  : on-screen ◀ ▶ GAS BRAKE WIND buttons (multi-touch), optional Auto-Gas.
+    Mobile  : on-screen ◀ ▶ GAS BRAKE WIND buttons (multi-touch).
 
   Packaging as a mobile app (Capacitor / Cordova)
     1. Put this file at www/index.html.
@@ -258,7 +258,6 @@
     <div class="btn-row opts">
       <label class="toggle"><input type="checkbox" id="opt-music"> Music</label>
       <label class="toggle"><input type="checkbox" id="opt-sfx"> Sound FX</label>
-      <label class="toggle"><input type="checkbox" id="opt-autogas"> Auto-Gas (touch)</label>
       <label class="toggle" title="Springs never run down: no winding, snapping or boost. Just race."><input type="checkbox" id="opt-casual" checked> Casual: no wind-up</label>
     </div>
     <div class="btn-row">
@@ -2551,7 +2550,7 @@ class AIBrain {
 class Input {
   constructor() {
     this.keys = new Set(); this.touch = { left: false, right: false, gas: false, brake: false };
-    this.windPresses = 0; this.onPause = null; this.autoGas = false;
+    this.windPresses = 0; this.onPause = null;
     const GAME_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD'];
     window.addEventListener('keydown', (e) => {
       if (GAME_KEYS.includes(e.code) && !(e.target instanceof HTMLButtonElement && e.code === 'Space')) e.preventDefault();
@@ -2601,7 +2600,7 @@ class Input {
   has(...codes) { return codes.some((c) => this.keys.has(c)); }
   apply(car) {
     const brake = this.has('ArrowDown', 'KeyS') || this.touch.brake;
-    const gas = this.has('ArrowUp', 'KeyW') || this.touch.gas || (this.autoGas && touchMode && !brake);
+    const gas = this.has('ArrowUp', 'KeyW') || this.touch.gas;
     car.input.throttle = gas ? 1 : 0;
     car.input.brake = brake ? 1 : 0;
     car.input.steer = (this.has('ArrowLeft', 'KeyA') || this.touch.left ? 1 : 0) - (this.has('ArrowRight', 'KeyD') || this.touch.right ? 1 : 0);
@@ -3271,13 +3270,12 @@ class UI {
     // settings (persisted)
     const load = (k, d) => { try { const v = localStorage.getItem('wud-' + k); return v === null ? d : v === '1'; } catch (e) { return d; } };
     const save = (k, v) => { try { localStorage.setItem('wud-' + k, v ? '1' : '0'); } catch (e) { /* storage blocked */ } };
-    const music = $('opt-music'), sfx = $('opt-sfx'), auto = $('opt-autogas');
+    const music = $('opt-music'), sfx = $('opt-sfx');
     // defaults: everything off except Casual; a player's saved choices still win
-    music.checked = load('music', false); sfx.checked = load('sfx', false); auto.checked = load('autogas', false);
-    sound.setMusic(music.checked); sound.setSfx(sfx.checked); game.input.autoGas = auto.checked;
+    music.checked = load('music', false); sfx.checked = load('sfx', false);
+    sound.setMusic(music.checked); sound.setSfx(sfx.checked);
     music.onchange = () => { sound.setMusic(music.checked); save('music', music.checked); };
     sfx.onchange = () => { sound.setSfx(sfx.checked); save('sfx', sfx.checked); };
-    auto.onchange = () => { game.input.autoGas = auto.checked; save('autogas', auto.checked); };
     const casual = $('opt-casual');
     casual.checked = load('casual', true); // casual-first: the forgiving mode is the default
     casual.onchange = () => save('casual', casual.checked);
