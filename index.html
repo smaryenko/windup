@@ -2149,6 +2149,60 @@ const CAR = {
   RESPAWN: 1.5 // seconds wrecked after a blowout before the car is back on the road
 };
 
+/** Winding: per-tap gain (% of spring), drain, perfect-wind window and its reward. */
+const WIND = {
+  TAP_COUNTDOWN: [4, 6.5], TAP_RACING: [2.5, 3.5], TAP_PIT: [5, 7], // rand() ranges per tap
+  HOLD: 0.6,                       // s after the last tap before the session ends
+  PERFECT: [85, 95],               // ending in this band triggers the boost
+  BOOST_TIME: 1.6, BOOST_KICK: 16, BOOST_FOV: 24,
+  DRAIN_BASE: 0.3, DRAIN_PER_SPEED: 0.11, DRAIN_COAST: 0.35, // per second; coasting multiplies the speed part
+  IMPACT_DRAIN: 0.18               // spring lost per unit of impact speed
+};
+
+/** Boosts from track features: duration (s), forward kick cap, camera FOV kick. */
+const BOOSTS = {
+  pad:  { time: 1.3, kick: 12, fov: 14 },
+  ramp: { time: 0.9, kick: 8, fov: 10, minImpact: 4 } // landings softer than minImpact are hops, not jumps
+};
+
+/**
+ * Damage per impact kind: max(0, speed - free) * mul (pendulum: base + speed * mul).
+ * Speeds are normalised to the original 36 top speed, so raising CAR.BASE_MAX doesn't raise damage.
+ */
+const DAMAGE = {
+  SPEED_REF: 36,
+  car: { free: 7, mul: 0.75 }, wall: { free: 10, mul: 0.5 }, static: { free: 6, mul: 0.7 },
+  marble: { free: 6, mul: 0.6 }, pendulum: { base: 4, mul: 0.3 },
+  COOLDOWN: 0.3,          // s: one crunch over several sub-steps counts once (biggest hit wins)
+  CASUAL_MUL: 0.5,        // casual mode: half damage from everything
+  RESPAWN_INVULN: 2.5, UNSTICK_INVULN: 1.2,
+  RESPAWN_TENSION: 60     // spring after a blowout respawn (casual: always 100)
+};
+
+/** Catch-up: rival top-speed multiplier by its lead over the player (units). First matching tier wins. */
+const CATCH_UP = {
+  TIERS: [[50, 0.9], [40, 0.92], [30, 0.94], [20, 0.96], [10, 0.98]],
+  EASE: 1.5 // rate (1/s) at which the multiplier moves toward the current tier
+};
+
+/** Rival pacing (AI target speed, on top of each RIVALS profile). */
+const AI_PACE = {
+  CASUAL: 0.9, WIND_UP: 0.95,         // overall pace factor per mode
+  FORM: [0.9, 1.06],                  // per-race random form
+  LEASHES: [30, 80, 140, 220],        // ease-off distances ahead of the player, shuffled per race
+  LEASH_FADE: 180, LEASH_MIN: 0.78,   // past the leash, slow by up to (1 - LEASH_MIN) over LEASH_FADE units
+  LAUNCH_DELAY: 0.8,                  // max random reaction time at GO (s)
+  MARGIN: { base: 1.0, perCaution: 0.03, min: 0.62, max: 0.85, casualBonus: 0.1, casualMax: 0.93 }, // corner-speed safety
+  BRAKE_FRAC: 0.55                    // share of CAR.BRAKE the AI plans corner braking with
+};
+
+/** Chase camera: [landscape, portrait] pairs. */
+const CAM = {
+  BACK: [7.2, 9.5], UP: [3.6, 4.6], DIP_AT_SPEED: 0.5,
+  FOLLOW: 8, FOLLOW_PER_SPEED: 0.3,   // position stiffness grows with speed so it never trails at boost
+  FOV: [62, 74], FOV_PER_SPEED: 0.22, FOV_KICK_SHARE: 0.6, FOV_MAX: [82, 92], FOV_KICK_DECAY: 2.2
+};
+
 class Car {
   constructor(cfg) {
     Object.assign(this, { name: cfg.name, color: cfg.color, number: cfg.number, isPlayer: !!cfg.isPlayer, profile: cfg.profile || null, armor: cfg.armor || 1 });
@@ -2207,8 +2261,14 @@ class Car {
     let maxSpd = CAR.BASE_MAX * (0.78 + 0.22 * tn) * (this.profile ? this.profile.speed : 1);
     if (this.boost > 0) maxSpd = CAR.BOOST_MAX;
     if (game.casual) maxSpd *= CASUAL_SPEED; // calmer, steadier cars in casual
-    // catch-up help: a rival more than 50 units ahead of the player has its top speed (and boost) cut by 8%
-    if (!this.isPlayer && !game.attract && (this.progress - game.player.progress) * game.track.spacing > 50) maxSpd *= 0.92;
+    // catch-up help: the further a rival leads the player, the lower its top speed (incl. boost).
+    // Tiers by lead in units; the factor eases between tiers (~1 s) so the player feels a gradual return to 100%.
+    if (!this.isPlayer) {
+      const lead = game.attract ? 0 : (this.progress - game.player.progress) * game.track.spacing;
+      const tier = CATCH_UP.TIERS.find(([d]) => lead > d);
+      this.catchUp = damp(this.catchUp ?? 1, tier ? tier[1] : 1, CATCH_UP.EASE, h);
+      maxSpd *= this.catchUp;
+    }
     const thr = canDrive ? inp.throttle : 0;
 
     if (!this.airborne) {
@@ -2242,7 +2302,7 @@ class Car {
     this.vF = vF;
 
     if (game.state === 'racing' && !this.blown && !this.finished && !game.casual) {
-      const drain = 0.3 + Math.abs(vF) * 0.11 * (thr > 0 ? 1 : 0.35);
+      const drain = WIND.DRAIN_BASE + Math.abs(vF) * WIND.DRAIN_PER_SPEED * (thr > 0 ? 1 : WIND.DRAIN_COAST);
       this.tension = Math.max(0, this.tension - drain * h);
     }
 
@@ -2311,7 +2371,7 @@ class AIBrain {
     this.car = car; this.p = profile; this.phase = Math.random() * TAU;
     this.tapAcc = 0; this.target = null; this.winding = false; this.stuckT = 0; this.reverseT = 0;
     // per-race form: some days a toy just runs better; keeps the pack from moving as one block
-    this.form = rand(0.9, 1.06);
+    this.form = rand(...AI_PACE.FORM);
     this.leash = profile.leash ?? 30; // overwritten per race by Game.placeGrid
     this.launch = 0;                  // reaction time at GO
     this.seen = new Map();            // obstacle -> { lap, sees }: noticed or not, rolled once per lap
@@ -2426,8 +2486,9 @@ class AIBrain {
     // Corner speed from the car's real turn limit: v·curv ≤ TURN·(1 − 0.35·v/BOOST_MAX) → v ≤ TURN / (curv + 0.0162),
     // scaled by a personality margin. Then brake early enough: allowed now = √(v_corner² + 2·a·distance).
     // casual rivals corner braver (less braking), which keeps them lively even at their lower pace
-    const margin = clamp(1.0 - p.caution * 0.03 + (game.casual ? 0.1 : 0), 0.62, game.casual ? 0.93 : 0.85);
-    const brakeA = CAR.BRAKE * 0.55;
+    const M = AI_PACE.MARGIN;
+    const margin = clamp(M.base - p.caution * M.perCaution + (game.casual ? M.casualBonus : 0), M.min, game.casual ? M.casualMax : M.max);
+    const brakeA = CAR.BRAKE * AI_PACE.BRAKE_FRAC;
     let targetSpd = CAR.BASE_MAX * p.speed * (car.boost > 0 ? 1.4 : 1);
     for (let k = 0, end = Math.round(80 / sp); k < end; k += 2) {
       const c = tr.curv[tr.wrap(car.idx + k)];
@@ -2443,8 +2504,8 @@ class AIBrain {
       // how far ahead this rival may run before easing off; very different per rival, so they string out
       // instead of all waiting for the player at the same distance
       const leash = this.leash;
-      if (lead > leash / sp) targetSpd *= clamp(1 - (lead * sp - leash) / 180, 0.78, 1);
-      targetSpd *= (game.casual ? 0.9 : 0.95) * this.form;
+      if (lead > leash / sp) targetSpd *= clamp(1 - (lead * sp - leash) / AI_PACE.LEASH_FADE, AI_PACE.LEASH_MIN, 1);
+      targetSpd *= (game.casual ? AI_PACE.CASUAL : AI_PACE.WIND_UP) * this.form;
     }
     if (game.state === 'finished' && car.finished) targetSpd *= 0.6;
     if (vF < targetSpd - 0.5) inp.throttle = 1;
@@ -2676,8 +2737,8 @@ class Game {
       c.updateBasis(); c.updateBox();
     });
     // per race: shuffled ease-off distances and reaction times, so the field strings out differently every time
-    const leashes = shuffle([30, 80, 140, 220]);
-    this.cars.filter((c) => c.brain).forEach((c, k) => { c.brain.leash = leashes[k]; c.brain.launch = rand(0, 0.8); });
+    const leashes = shuffle(AI_PACE.LEASHES.slice());
+    this.cars.filter((c) => c.brain).forEach((c, k) => { c.brain.leash = leashes[k]; c.brain.launch = rand(0, AI_PACE.LAUNCH_DELAY); });
   }
   /** fresh = build a new level first (Race Again, Restart). From the menu the previewed level is already fresh. */
   startRace(fresh = false) {
@@ -2724,13 +2785,13 @@ class Game {
   audibility(x, z) { const d = Math.hypot(camera.position.x - x, camera.position.z - z); return 1 / (1 + d / 22); }
   windTap(car) {
     if (this.casual || car.blown || car.stall > 0 || car.finished) return false;
-    if (this.state === 'countdown') return this.applyWind(car, rand(4, 6.5));
+    if (this.state === 'countdown') return this.applyWind(car, rand(...WIND.TAP_COUNTDOWN));
     if (this.state !== 'racing') return false;
     // Winding is always allowed while racing: moving, turning or airborne.
     // windHold marks a recent tap (key animation / session end); it never slows the car.
     // Glowing Pit-Stop tiles double the wind per tap.
-    car.windHold = 0.6;
-    return this.applyWind(car, car.onPit ? rand(5, 7) : rand(2.5, 3.5));
+    car.windHold = WIND.HOLD;
+    return this.applyWind(car, rand(...(car.onPit ? WIND.TAP_PIT : WIND.TAP_RACING)));
   }
   applyWind(car, amt) {
     car.windSession = true;
@@ -2752,11 +2813,11 @@ class Game {
   endWindSession(car) {
     if (!car.windSession) return;
     car.windSession = false;
-    if (car.tension >= 85 && car.tension <= 95) {
-      car.boost = 1.6;
-      car.vel.addScaledVector(car.az, clamp(this.boostMax() - car.vel.dot(car.az), 0, 16));
+    if (car.tension >= WIND.PERFECT[0] && car.tension <= WIND.PERFECT[1]) {
+      car.boost = WIND.BOOST_TIME;
+      car.vel.addScaledVector(car.az, clamp(this.boostMax() - car.vel.dot(car.az), 0, WIND.BOOST_KICK));
       this.smoke.emit(car.pos.x - car.az.x * 2.5, car.y + 0.6, car.pos.z - car.az.z * 2.5, 10, { speed: 3, up: 1, color: [0.85, 0.8, 0.7], life: 0.8 });
-      if (car.isPlayer) { this.fovKick = 24; sound.boost(); this.ui.message('PERFECT WIND! BOOST!'); vibrate(40); }
+      if (car.isPlayer) { this.fovKick = WIND.BOOST_FOV; sound.boost(); this.ui.message('PERFECT WIND! BOOST!'); vibrate(40); }
     } else if (car.isPlayer && car.tension > 0) {
       this.ui.message(`${Math.round(car.tension)}% wound`);
     }
@@ -2768,9 +2829,9 @@ class Game {
   /* ---------- damage ---------- */
   damage(car, amt) {
     if (amt <= 0 || car.invuln > 0 || car.blown || car.finished || this.state !== 'racing') return;
-    if (this.casual) amt *= 0.5; // casual: every hit does half damage (all cars, all sources)
+    if (this.casual) amt *= DAMAGE.CASUAL_MUL; // casual: reduced damage for all cars, all sources
     // brief cooldown so one crunch that spans several physics sub-steps only counts once (biggest hit wins)
-    if (this.time - (car.lastDmgT || -1) < 0.3) { if (amt <= (car.lastDmgAmt || 0)) return; car.hp += car.lastDmgAmt * car.armor; }
+    if (this.time - (car.lastDmgT || -1) < DAMAGE.COOLDOWN) { if (amt <= (car.lastDmgAmt || 0)) return; car.hp += car.lastDmgAmt * car.armor; }
     car.lastDmgT = this.time; car.lastDmgAmt = amt;
     car.hp -= amt * car.armor;
     if (car.hp <= 0) this.blowout(car);
@@ -2790,7 +2851,7 @@ class Game {
     for (const o of this.cars) if (o !== car && Math.abs(tr.diff(o.idx, car.idx)) < 6 && Math.abs(tr.lateral(o.pos.x, o.pos.z, o.idx) - lat) < 4) lat = lat > 0 ? -4.5 : 4.5;
     const p = tr.point(car.idx, lat);
     car.pos.copy(p); car.heading = tr.heading(car.idx); car.vel.set(0, 0, 0); car.y = 0; car.vy = 0; car.airborne = false; car.yawVel = 0;
-    car.hp = 100; car.blown = false; car.blownT = 0; car.tension = this.casual ? 100 : 60; car.invuln = 2.5;
+    car.hp = 100; car.blown = false; car.blownT = 0; car.tension = this.casual ? 100 : DAMAGE.RESPAWN_TENSION; car.invuln = DAMAGE.RESPAWN_INVULN;
     if (car.isPlayer) this.ui.message('BACK IN THE RACE!');
   }
   /** Lift a wedged car and set it back down on the road a little further on, facing the race direction. */
@@ -2802,17 +2863,18 @@ class Game {
     this.smoke.emit(car.pos.x, car.y + 1, car.pos.z, 8, { speed: 2, up: 2, color: [0.8, 0.75, 0.7], life: 0.7 });
     car.pos.copy(tr.point(car.idx, lat)); car.heading = tr.heading(car.idx);
     car.vel.set(0, 0, 0); car.yawVel = 0; car.y = 0; car.vy = 0; car.airborne = false;
-    car.invuln = Math.max(car.invuln, 1.2);
+    car.invuln = Math.max(car.invuln, DAMAGE.UNSTICK_INVULN);
     car.updateBasis(); car.updateBox();
     if (car.isPlayer) this.ui.message('BACK ON TRACK');
   }
   onLanding(car, impact) {
     // Landing a ramp jump pays off: a short boost plus a forward kick (only real jumps, not tiny hops).
-    if (impact > 4 && !car.blown && car.stall <= 0) {
-      car.boost = Math.max(car.boost, 0.9);
+    const RB = BOOSTS.ramp;
+    if (impact > RB.minImpact && !car.blown && car.stall <= 0) {
+      car.boost = Math.max(car.boost, RB.time);
       const vF = car.vel.dot(car.az);
-      if (vF > 0) car.vel.addScaledVector(car.az, clamp(this.boostMax() - vF, 0, 8 * this.speedScale()));
-      if (car.isPlayer) { this.fovKick = Math.max(this.fovKick, 10); sound.boost(); }
+      if (vF > 0) car.vel.addScaledVector(car.az, clamp(this.boostMax() - vF, 0, RB.kick * this.speedScale()));
+      if (car.isPlayer) { this.fovKick = Math.max(this.fovKick, RB.fov); sound.boost(); }
     }
     if (impact <= 8) return;
     this.sparks.emit(car.pos.x, car.y + 0.2, car.pos.z, 10, { speed: 6, up: 2, life: 0.4 });
@@ -2821,14 +2883,13 @@ class Game {
   }
   onImpact(car, speed, x, y, z, kind, dmgMul = 1) {
     if (speed < 2) return;
-    speed *= 36 / CAR.BASE_MAX; // damage tuned at the old 36 top speed: a faster car must not crumple more
+    speed *= DAMAGE.SPEED_REF / CAR.BASE_MAX; // a faster car must not crumple more
     // Tin Integrity loss per impact (closing speed in units/s). Tuned so a typical car blows out ~0-1 times per race.
-    const dmg = kind === 'car' ? Math.max(0, speed - 7) * 0.75
-      : kind === 'wall' ? Math.max(0, speed - 10) * 0.5
-      : kind === 'static' ? Math.max(0, speed - 6) * 0.7 * dmgMul
-      : kind === 'marble' ? Math.max(0, speed - 6) * 0.6
-      : kind === 'pendulum' ? 4 + speed * 0.3 : 0;
-    if (this.state === 'racing' && !this.casual) car.tension = Math.max(0, car.tension - speed * 0.18); // collision friction drains the spring
+    const D = DAMAGE[kind];
+    const dmg = !D || kind === 'coin' ? 0
+      : kind === 'pendulum' ? D.base + speed * D.mul
+      : Math.max(0, speed - D.free) * D.mul * (kind === 'static' ? dmgMul : 1);
+    if (this.state === 'racing' && !this.casual) car.tension = Math.max(0, car.tension - speed * WIND.IMPACT_DRAIN); // collision friction drains the spring
     this.damage(car, dmg);
     if (kind !== 'coin') this.sparks.emit(x, y, z, Math.round(clamp(speed * 1.6, 4, 40)), { speed: 6 + speed * 0.4, up: 3, life: 0.45 });
     if (this.time - car.lastHit > 0.08) {
@@ -3027,11 +3088,12 @@ class Game {
     car.onPad = !!pad;
   }
   padBoost(car) {
-    car.boost = Math.max(car.boost, 1.3);           // raises top speed to BOOST_MAX and adds thrust (see Car.step)
+    const PB = BOOSTS.pad;
+    car.boost = Math.max(car.boost, PB.time);       // raises top speed to BOOST_MAX and adds thrust (see Car.step)
     const vF = car.vel.dot(car.az);
-    if (vF > 0) car.vel.addScaledVector(car.az, clamp(this.boostMax() - vF, 0, 12 * this.speedScale())); // instant kick, capped at boost top speed
+    if (vF > 0) car.vel.addScaledVector(car.az, clamp(this.boostMax() - vF, 0, PB.kick * this.speedScale())); // instant kick, capped at boost top speed
     this.sparks.emit(car.pos.x - car.az.x * 2.5, car.y + 0.4, car.pos.z - car.az.z * 2.5, 14, { speed: 5, up: 2, color: [1, 0.7, 0.2], life: 0.4 });
-    if (car.isPlayer) { this.fovKick = Math.max(this.fovKick, 14); sound.boost(); vibrate(25); }
+    if (car.isPlayer) { this.fovKick = Math.max(this.fovKick, PB.fov); sound.boost(); vibrate(25); }
   }
   finishCar(car) {
     car.finished = true; car.finishTime = this.raceTime;
@@ -3143,10 +3205,10 @@ class Game {
       const portrait = camera.aspect < 1;
       // a little lower at speed: more road rushing past the lens
       const sp01 = clamp(Math.abs(c.vF) / CAR.BASE_MAX, 0, 1.4);
-      const back = portrait ? 9.5 : 7.2, up = (portrait ? 4.6 : 3.6) - sp01 * 0.5;
+      const o = portrait ? 1 : 0, back = CAM.BACK[o], up = CAM.UP[o] - sp01 * CAM.DIP_AT_SPEED;
       const desired = new THREE.Vector3(c.pos.x - Math.sin(this.camYaw) * back, c.y + up, c.pos.z - Math.cos(this.camYaw) * back);
       // follow stiffness grows with speed: a fixed lag would let the camera trail ~v/7 units behind at boost
-      camera.position.lerp(desired, 1 - Math.exp(-(8 + Math.abs(c.vF) * 0.3) * dt));
+      camera.position.lerp(desired, 1 - Math.exp(-(CAM.FOLLOW + Math.abs(c.vF) * CAM.FOLLOW_PER_SPEED) * dt));
       const look = new THREE.Vector3(c.pos.x + c.az.x * 5, c.y + 1.4, c.pos.z + c.az.z * 5);
       if (this.shake > 0.001) {
         const s = this.shake * this.shake * 0.9;
@@ -3154,8 +3216,8 @@ class Game {
         this.shake = Math.max(0, this.shake - dt * 1.8);
       }
       camera.lookAt(look);
-      this.fovKick = damp(this.fovKick, 0, 2.2, dt);
-      const target = Math.min((portrait ? 74 : 62) + Math.abs(c.vF) * 0.22 + this.fovKick * 0.6, portrait ? 92 : 82); // capped: wide FOV shrinks the car
+      this.fovKick = damp(this.fovKick, 0, CAM.FOV_KICK_DECAY, dt);
+      const target = Math.min(CAM.FOV[o] + Math.abs(c.vF) * CAM.FOV_PER_SPEED + this.fovKick * CAM.FOV_KICK_SHARE, CAM.FOV_MAX[o]); // capped: wide FOV shrinks the car
       camera.fov = damp(camera.fov, target, 6, dt);
       focus = c.pos;
     }
