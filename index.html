@@ -256,8 +256,8 @@
     </div>
     <div class="menu-footer">
     <div class="btn-row opts">
-      <label class="toggle"><input type="checkbox" id="opt-music" checked> Music</label>
-      <label class="toggle"><input type="checkbox" id="opt-sfx" checked> Sound FX</label>
+      <label class="toggle"><input type="checkbox" id="opt-music"> Music</label>
+      <label class="toggle"><input type="checkbox" id="opt-sfx"> Sound FX</label>
       <label class="toggle"><input type="checkbox" id="opt-autogas"> Auto-Gas (touch)</label>
       <label class="toggle" title="Springs never run down: no winding, snapping or boost. Just race."><input type="checkbox" id="opt-casual" checked> Casual: no wind-up</label>
     </div>
@@ -399,7 +399,7 @@ const CASUAL_SPEED = 0.88; // casual mode: top / boost speed and boost kicks sca
    ===================================================================== */
 class SoundManager {
   constructor() {
-    this.ctx = null; this.sfxOn = true; this.musicOn = true; this.lastClang = 0; this.lastTick = 0;
+    this.ctx = null; this.sfxOn = false; this.musicOn = false; this.lastClang = 0; this.lastTick = 0;
   }
   /** Must be called from a user gesture (iOS/Android autoplay policy). */
   init() {
@@ -3272,7 +3272,8 @@ class UI {
     const load = (k, d) => { try { const v = localStorage.getItem('wud-' + k); return v === null ? d : v === '1'; } catch (e) { return d; } };
     const save = (k, v) => { try { localStorage.setItem('wud-' + k, v ? '1' : '0'); } catch (e) { /* storage blocked */ } };
     const music = $('opt-music'), sfx = $('opt-sfx'), auto = $('opt-autogas');
-    music.checked = load('music', true); sfx.checked = load('sfx', true); auto.checked = load('autogas', COARSE);
+    // defaults: everything off except Casual; a player's saved choices still win
+    music.checked = load('music', false); sfx.checked = load('sfx', false); auto.checked = load('autogas', false);
     sound.setMusic(music.checked); sound.setSfx(sfx.checked); game.input.autoGas = auto.checked;
     music.onchange = () => { sound.setMusic(music.checked); save('music', music.checked); };
     sfx.onchange = () => { sound.setSfx(sfx.checked); save('sfx', sfx.checked); };
