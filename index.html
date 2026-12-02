@@ -2179,9 +2179,13 @@ const DAMAGE = {
   RESPAWN_TENSION: 60     // spring after a blowout respawn (casual: always 100)
 };
 
-/** Catch-up: rival top-speed multiplier by its lead over the player (units). First matching tier wins. */
+/**
+ * Rubber band: rival top-speed multiplier by its gap to the player (units). First matching tier wins.
+ * AHEAD slows rivals leading the player; BEHIND speeds up rivals trailing them by the mirror amount.
+ */
 const CATCH_UP = {
-  TIERS: [[50, 0.9], [40, 0.92], [30, 0.94], [20, 0.96], [10, 0.98]],
+  AHEAD: [[50, 0.9], [40, 0.92], [30, 0.94], [20, 0.96], [10, 0.98]],
+  BEHIND: [[50, 1.1], [40, 1.08], [30, 1.06], [20, 1.04], [10, 1.02]],
   EASE: 1.5 // rate (1/s) at which the multiplier moves toward the current tier
 };
 
@@ -2265,7 +2269,7 @@ class Car {
     // Tiers by lead in units; the factor eases between tiers (~1 s) so the player feels a gradual return to 100%.
     if (!this.isPlayer) {
       const lead = game.attract ? 0 : (this.progress - game.player.progress) * game.track.spacing;
-      const tier = CATCH_UP.TIERS.find(([d]) => lead > d);
+      const tier = lead >= 0 ? CATCH_UP.AHEAD.find(([d]) => lead > d) : CATCH_UP.BEHIND.find(([d]) => -lead > d);
       this.catchUp = damp(this.catchUp ?? 1, tier ? tier[1] : 1, CATCH_UP.EASE, h);
       maxSpd *= this.catchUp;
     }
@@ -2497,6 +2501,8 @@ class AIBrain {
       targetSpd = Math.min(targetSpd, Math.sqrt(vc * vc + 2 * brakeA * k * sp));
     }
     if (wait) targetSpd = Math.min(targetSpd, 10);
+    // trailing the player: the AI must actually aim for the raised top speed, not just be allowed it
+    if ((car.catchUp ?? 1) > 1) targetSpd *= car.catchUp;
     // Casual-friendly pacing: rivals well ahead of the player lift off; casual mode runs them a touch slower overall.
     const pl = game.player;
     if (!car.isPlayer && !game.attract) {
