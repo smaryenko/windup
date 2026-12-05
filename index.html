@@ -2289,9 +2289,7 @@ class Car {
     const tn = this.tension / 100;
     const canDrive = !this.blown && this.stall <= 0 && this.tension > 0;
     let maxSpd = CAR.BASE_MAX * (0.78 + 0.22 * tn) * (this.profile ? this.profile.speed : 1);
-    if (this.boost > 0) maxSpd = CAR.BOOST_MAX;
-    if (game.casual) maxSpd *= CASUAL_SPEED; // calmer, steadier cars in casual
-    // catch-up help: the further a rival leads the player, the lower its top speed (incl. boost).
+    // catch-up help: the further a rival leads the player, the lower its non-boosted top speed (and higher when trailing).
     // Tiers by lead in units; the factor eases between tiers (~1 s) so the player feels a gradual return to 100%.
     if (!this.isPlayer) {
       const lead = game.attract ? 0 : (this.progress - game.player.progress) * game.track.spacing;
@@ -2299,6 +2297,9 @@ class Car {
       this.catchUp = damp(this.catchUp ?? 1, tier ? tier[1] : 1, CATCH_UP.EASE, h);
       maxSpd *= this.catchUp;
     }
+    // boost cap is the same for every car: the rubber band never lifts a rival's boost past the player's
+    if (this.boost > 0) maxSpd = CAR.BOOST_MAX;
+    if (game.casual) maxSpd *= CASUAL_SPEED; // calmer, steadier cars in casual
     const thr = canDrive ? inp.throttle : 0;
 
     if (!this.airborne) {
