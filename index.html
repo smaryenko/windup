@@ -2803,7 +2803,9 @@ class Game {
   showResults() {
     this.state = 'results'; this.attract = true;
     this.cars.forEach((c) => { if (!c.brain) c.brain = new AIBrain(c, AUTOPILOT); });
-    this.ui.showResults(this.standings());
+    const list = this.standings();
+    this.projectTimes(list);
+    this.ui.showResults(list);
     sound.setMotor(0, false, false);
   }
   async requestWakeLock() {
@@ -3105,7 +3107,8 @@ class Game {
         car.maxLap = car.lap;
         if (car.lap >= 1 && this.state !== 'menu' && this.state !== 'results') {
           const lt = this.raceTime - car.lapStart; car.bestLap = Math.min(car.bestLap, lt); car.lapStart = this.raceTime;
-          if (car.lap >= LAPS && !car.finished && (this.state === 'racing')) this.finishCar(car);
+          // 'finished' too: rivals crossing the line during the player's 5 s run-out get real times
+          if (car.lap >= LAPS && !car.finished && (this.state === 'racing' || this.state === 'finished')) this.finishCar(car);
           else if (car.isPlayer && !car.finished) this.ui.message(car.lap === LAPS - 1 ? 'FINAL LAP!' : `LAP ${car.lap + 1}`);
         }
       }
@@ -3135,6 +3138,23 @@ class Game {
       car.brain = new AIBrain(car, AUTOPILOT); car.tension = Math.max(car.tension, 60);
     }
   }
+  /** Estimated finish time for cars still racing when results show: remaining distance at the
+   *  car's own average pace. Every estimate is strictly later than every real finish time and
+   *  than the estimate of the car placed ahead, so the times column always reads in order. */
+  projectTimes(list) {
+    const total = LAPS * this.track.N, t = this.raceTime, GAP = 0.25; // GAP survives 1/100 s rounding
+    // floor = latest real finish (not just the previous row) and the clock itself: unfinished cars can't beat either
+    let floor = t;
+    for (const c of this.cars) if (c.finished) floor = Math.max(floor, c.finishTime);
+    for (const c of list) {
+      if (c.finished) { c.shownTime = c.finishTime; c.projected = false; continue; }
+      const start = c.startProgress ?? 0, done = c.progress - start, goal = total - start;
+      const pace = done > 1 && t > 0 ? done / t : 0;            // track samples per second
+      const est = pace > 0 ? t + Math.max(0, goal - done) / pace : 0;
+      c.shownTime = Math.max(isFinite(est) ? est : 0, floor + GAP); c.projected = true;
+      floor = c.shownTime;                                     // next unfinished car must come after this one
+    }
+  }
   standings() {
     return [...this.cars].sort((a, b) => {
       if (a.finished && b.finished) return a.finishTime - b.finishTime;
@@ -3157,7 +3177,7 @@ class Game {
       if (this.countdown <= 0) {
         this.state = 'racing'; this.raceTime = 0;
         this.ui.message('GO!'); sound.beep(1046, 0.35, 0.3);
-        this.cars.forEach((c) => { c.lapStart = 0; this.endWindSession(c); });
+        this.cars.forEach((c) => { c.lapStart = 0; c.startProgress = c.progress; this.endWindSession(c); });
       }
     } else if (this.state === 'racing' || this.state === 'finished') {
       this.raceTime += dt;
@@ -3409,7 +3429,8 @@ class UI {
     const place = list.indexOf(pl) + 1;
     this.el.resLine.textContent = place === 1 ? 'Champion of the tabletop! The gold key is yours.' : `You placed ${ordinal(place)}. Wind tighter next time!`;
     this.el.resBody.innerHTML = list.map((c, i) => {
-      const time = c.finished ? fmtTime(c.finishTime) : `Lap ${clamp(c.lap + 1, 1, LAPS)}/${LAPS}`;
+      // "~" marks an estimate for cars that hadn't crossed the line yet
+      const time = c.projected ? `<span title="Estimated">~${fmtTime(c.shownTime)}</span>` : fmtTime(c.finishTime);
       return `<tr class="${c.isPlayer ? 'me' : ''}"><td>${i + 1}</td><td><span class="swatch" style="display:inline-block;vertical-align:middle;background:#${new THREE.Color(c.color).getHexString()}"></span> #${c.number} ${c.name}</td><td>${time}</td><td>${fmtTime(c.bestLap)}</td><td>${Math.round(c.topSpeed * 2.2)} mph</td></tr>`;
     }).join('');
     this.show('results');
