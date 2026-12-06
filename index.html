@@ -92,6 +92,12 @@
     .menu-footer .toggle { font-size: 13px; }
     .toggle input { width: 18px; height: 18px; }
     .tin-btn { min-height: 42px; font-size: 16px; padding: 6px 18px; }
+    /* results: tighter rows so all five racers usually fit above the pinned buttons */
+    /* #screen-results raises specificity: the base results rules come later in the sheet */
+    #screen-results .res-title { font-size: clamp(22px, 5.5vh, 34px); margin: 0; }
+    #screen-results #result-line { margin: 2px 0 4px; }
+    #screen-results table.results { font-size: 13px; margin-top: 4px; }
+    #screen-results .results th, #screen-results .results td { padding: 3px 6px; }
   }
   .card { background: rgba(255,255,255,.35); border: 2px dashed var(--brass-dark); border-radius: 12px; padding: 10px 14px; }
   .card h3 { margin: 0 0 6px; font-family: Rockwell, Georgia, serif; color: var(--teal); }
@@ -116,6 +122,7 @@
   .toggle input { width: 20px; height: 20px; accent-color: var(--red); }
 
   /* ---------- Results table ---------- */
+  .res-title { font-size: clamp(30px, 6vw, 52px); }
   table.results { width: 100%; border-collapse: collapse; font-size: 16px; margin-top: 10px; }
   .results th, .results td { padding: 8px 6px; border-bottom: 2px dotted var(--brass-dark); text-align: left; }
   .results tr.me { background: rgba(200,55,45,.18); font-weight: 800; }
@@ -286,13 +293,16 @@
 <!-- ===== RESULTS ===== -->
 <section id="screen-results" class="screen" aria-label="Race results">
   <div class="panel" style="max-width:720px">
-    <h2 class="title" style="font-size:clamp(30px,6vw,52px)">RACE RESULTS</h2>
+    <h2 class="title res-title">RACE RESULTS</h2>
     <p class="subtitle" id="result-line"></p>
     <table class="results"><thead><tr><th>#</th><th>Racer</th><th>Time</th><th>Best lap</th><th>Top speed</th></tr></thead>
       <tbody id="results-body"></tbody></table>
-    <div class="btn-row">
-      <button class="tin-btn" id="btn-again">RACE AGAIN</button>
-      <button class="tin-btn alt" id="btn-menu-r">MAIN MENU</button>
+    <!-- pinned like the main menu footer, so the buttons stay in view while the table scrolls -->
+    <div class="menu-footer">
+      <div class="btn-row">
+        <button class="tin-btn" id="btn-again">RACE AGAIN</button>
+        <button class="tin-btn alt" id="btn-menu-r">MAIN MENU</button>
+      </div>
     </div>
   </div>
 </section>
