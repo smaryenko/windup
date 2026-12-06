@@ -91,6 +91,7 @@
     .menu-footer .btn-row { margin-top: 6px; gap: 6px 14px; }
     .menu-footer .toggle { font-size: 13px; }
     .toggle input { width: 18px; height: 18px; }
+    .toggle select { padding: 1px 4px; }
     .tin-btn { min-height: 42px; font-size: 16px; padding: 6px 18px; }
     /* results: tighter rows so all five racers usually fit above the pinned buttons */
     /* #screen-results raises specificity: the base results rules come later in the sheet */
@@ -120,6 +121,8 @@
   .tin-btn:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
   .toggle { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; cursor: pointer; }
   .toggle input { width: 20px; height: 20px; accent-color: var(--red); }
+  .toggle select { font: inherit; color: var(--ink); background: #f6e7c8; border: 2px solid var(--brass-dark); border-radius: 8px; padding: 3px 6px; cursor: pointer; max-width: 9.5em; }
+  .toggle select:focus-visible { outline: 3px solid var(--red); outline-offset: 1px; }
 
   /* ---------- Results table ---------- */
   .res-title { font-size: clamp(30px, 6vw, 52px); }
@@ -268,7 +271,12 @@
     <div class="btn-row opts">
       <label class="toggle"><input type="checkbox" id="opt-music"> Music</label>
       <label class="toggle"><input type="checkbox" id="opt-sfx"> Sound FX</label>
-      <label class="toggle" title="Springs never run down: no winding, snapping or boost. Just race."><input type="checkbox" id="opt-casual" checked> Casual: no wind-up</label>
+      <label class="toggle" title="Springs never run down: no winding, snapping or boost. Just race."><input type="checkbox" id="opt-casual" checked> Casual (no wind-up)</label>
+      <label class="toggle" title="What surrounds the track. Looks only: the race plays the same.">Scenery
+        <select id="opt-scenery">
+          <option value="random">Random</option><option value="room">Playroom</option><option value="space">Space</option>
+          <option value="garden">Garden</option><option value="winter">Winter Night</option>
+        </select></label>
     </div>
     <div class="btn-row">
       <button class="tin-btn" id="btn-start">START RACE</button>
@@ -758,7 +766,8 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x2a1b10);
 scene.fog = new THREE.Fog(0x2a1b10, 170, 460);
 
-const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.3, 900);
+// far 1700: playroom walls sit up to ~1500 away across the diagonal; fog hides everything past that anyway
+const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.3, 1700);
 camera.position.set(0, 120, 180);
 
 const hemi = new THREE.HemisphereLight(0xfff1d6, 0x3a2412, 0.65);
@@ -784,27 +793,32 @@ function canvasTex(w, h, draw, { srgb = true, repeat = null } = {}) {
   return t;
 }
 
-/** Warm "toy room" environment for metallic reflections (rendered once through PMREM). */
-function buildEnvironment() {
+/**
+ * Environment for metallic reflections, rendered once through PMREM: a gradient sphere (4 stops, top to
+ * bottom) plus bright "lamp" panels. Defaults are the warm toy room; each scenery passes its own (see SCENERY).
+ */
+function buildEnvironment(stops = ['#fff4dc', '#c89a68', '#6b4426', '#2a170b'],
+  lamps = [[20, 30, 10, 18, 10], [-25, 25, -15, 10, 22], [0, 40, -30, 30, 8], [30, 10, -20, 6, 14]], lampRGB = [7, 6, 4.5]) {
   const pm = new THREE.PMREMGenerator(renderer);
   const env = new THREE.Scene();
   const roomTex = canvasTex(256, 128, (g, w, h) => {
     const gr = g.createLinearGradient(0, 0, 0, h);
-    gr.addColorStop(0, '#fff4dc'); gr.addColorStop(0.45, '#c89a68');
-    gr.addColorStop(0.55, '#6b4426'); gr.addColorStop(1, '#2a170b');
+    gr.addColorStop(0, stops[0]); gr.addColorStop(0.45, stops[1]);
+    gr.addColorStop(0.55, stops[2]); gr.addColorStop(1, stops[3]);
     g.fillStyle = gr; g.fillRect(0, 0, w, h);
   });
   env.add(new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), new THREE.MeshBasicMaterial({ map: roomTex, side: THREE.BackSide })));
-  const lamp = new THREE.MeshBasicMaterial({ color: new THREE.Color(7, 6, 4.5), side: THREE.DoubleSide });
-  [[20, 30, 10, 18, 10], [-25, 25, -15, 10, 22], [0, 40, -30, 30, 8], [30, 10, -20, 6, 14]].forEach(([x, y, z, w, h]) => {
+  const lamp = new THREE.MeshBasicMaterial({ color: new THREE.Color(...lampRGB), side: THREE.DoubleSide });
+  lamps.forEach(([x, y, z, w, h]) => {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), lamp);
     m.position.set(x, y, z); m.lookAt(0, 0, 0); env.add(m);
   });
   const rt = pm.fromScene(env, 0.02);
-  pm.dispose();
+  pm.dispose(); roomTex.dispose();
   return rt.texture;
 }
-scene.environment = buildEnvironment();
+const ENV_CACHE = { room: buildEnvironment() };
+scene.environment = ENV_CACHE.room;
 
 /* =====================================================================
    4. PROCEDURAL TEXTURES
@@ -1008,7 +1022,38 @@ function buttonTex(hex) {
 }
 
 /** Boost-pad art. Canvas bottom = direction of travel once mapped onto the pad. */
+/** Scenery pads: space 'warp' rings, garden 'leaf' arrows, winter 'ice' snowflake chevrons. Same layout rules as padTex. */
+function sceneryPadTex(design) {
+  return lazyTex('pad-' + design, () => canvasTex(128, 128, (g, w, h) => {
+    g.translate(0, h); g.scale(1, -1); // art below is drawn pointing up; padTex convention is canvas bottom = travel
+    g.clearRect(0, 0, w, h);
+    if (design === 'warp') {
+      g.fillStyle = 'rgba(10,20,60,.75)'; g.fillRect(0, 0, w, h);
+      for (let k = 0; k < 2; k++) { const y = k * 64 + 40; g.strokeStyle = '#40e0ff'; g.lineWidth = 8; g.beginPath(); g.arc(64, y + 30, 46, Math.PI * 1.15, Math.PI * 1.85); g.stroke(); g.strokeStyle = '#ff4fd8'; g.lineWidth = 3; g.beginPath(); g.arc(64, y + 38, 46, Math.PI * 1.15, Math.PI * 1.85); g.stroke(); }
+      return;
+    }
+    if (design === 'leaf') {
+      // deep, nearly opaque green: a pale pad washes out on the road and reads as a stain, not a boost
+      g.fillStyle = 'rgba(18,58,14,.92)'; g.fillRect(0, 0, w, h);
+      for (let k = 0; k < 2; k++) {
+        const y = k * 64 + 32; g.fillStyle = '#9be04a'; g.beginPath(); g.moveTo(64, y - 26); g.quadraticCurveTo(100, y, 64, y + 26); g.quadraticCurveTo(28, y, 64, y - 26); g.fill();
+        g.strokeStyle = '#3f7a2e'; g.lineWidth = 3; g.beginPath(); g.moveTo(64, y - 22); g.lineTo(64, y + 24); g.stroke();
+      }
+      return;
+    }
+    // deep icy blue (on snow-white surroundings a pale pad vanishes), with bright frost chevrons
+    g.fillStyle = 'rgba(14,52,128,.92)'; g.fillRect(0, 0, w, h);
+    for (let k = 0; k < 2; k++) {
+      const y = k * 64 + 34; g.strokeStyle = '#8fe3ff'; g.lineWidth = 13; g.lineJoin = 'round';
+      g.beginPath(); g.moveTo(20, y + 16); g.lineTo(64, y - 16); g.lineTo(108, y + 16); g.stroke();
+      g.strokeStyle = '#ffffff'; g.lineWidth = 6;
+      g.beginPath(); g.moveTo(20, y + 16); g.lineTo(64, y - 16); g.lineTo(108, y + 16); g.stroke();
+      g.fillStyle = '#e8f4ff'; for (const x of [20, 64, 108]) { g.beginPath(); g.arc(x, x === 64 ? y - 16 : y + 16, 5, 0, TAU); g.fill(); }
+    }
+  }));
+}
 function padTex(design) {
+  if (design === 'warp' || design === 'leaf' || design === 'ice') return sceneryPadTex(design);
   return lazyTex('pad' + design, () => {
     const t = canvasTex(128, 256, (g, w, h) => {
       if (design === 'bolt') {
@@ -1091,6 +1136,321 @@ function crayonWrapTex() {
   }));
 }
 
+/* ---- Scenery textures (see SCENERY in §8): cached, so switching sceneries back and forth costs nothing. ---- */
+/** Calls f at x, x - w and x + w so shapes crossing the left/right edge wrap seamlessly around a sky dome. */
+const wrapDraw = (w, x, f) => { f(x); f(x - w); f(x + w); };
+/** Puffy blob (cloud, hill, treetop) made of overlapping circles along a line. */
+function blob(g, x, y, len, r, n) {
+  for (let k = 0; k < n; k++) { g.beginPath(); g.arc(x + (k / Math.max(1, n - 1) - 0.5) * len, y - Math.sin((k / Math.max(1, n - 1)) * Math.PI) * r * 0.6, r * rand(0.6, 1), 0, TAU); g.fill(); }
+}
+
+/** Playroom wall, full height in one tile (v = floor → ceiling): wallpaper, chair rail, wainscot, skirting. */
+function wallpaperTex() {
+  return lazyTex('wallpaper', () => canvasTex(256, 1024, (g, w, h) => {
+    const rail = h * 0.78, skirt = h * 0.955;
+    g.fillStyle = '#ecd8ad'; g.fillRect(0, 0, w, rail);
+    g.fillStyle = '#e0c48f'; for (let x = 0; x < w; x += 64) g.fillRect(x + 22, 0, 20, rail);
+    for (let y = 30, row = 0; y < rail - 20; y += 64, row++) for (let x = row % 2 ? 0 : 32; x < w + 32; x += 64) {
+      g.save(); g.translate(x, y); g.rotate(Math.PI / 4); g.fillStyle = row % 2 ? '#c8372d' : '#2f6f73'; g.fillRect(-5, -5, 10, 10); g.restore();
+    }
+    const shade = g.createLinearGradient(0, 0, 0, rail); shade.addColorStop(0, 'rgba(40,20,5,.45)'); shade.addColorStop(0.5, 'rgba(40,20,5,0)');
+    g.fillStyle = shade; g.fillRect(0, 0, w, rail);
+    g.fillStyle = '#7a4e17'; g.fillRect(0, rail, w, 16); g.fillStyle = 'rgba(255,230,180,.35)'; g.fillRect(0, rail + 2, w, 3);
+    g.fillStyle = '#8a5a2b'; g.fillRect(0, rail + 16, w, skirt - rail - 16);
+    g.strokeStyle = 'rgba(40,20,5,.55)'; g.lineWidth = 5;
+    [[14, 114], [142, 242]].forEach(([x0, x1]) => g.strokeRect(x0, rail + 40, x1 - x0, skirt - rail - 64));
+    g.strokeStyle = 'rgba(255,220,170,.25)'; g.lineWidth = 2;
+    [[14, 114], [142, 242]].forEach(([x0, x1]) => g.strokeRect(x0 + 5, rail + 45, x1 - x0 - 10, skirt - rail - 74));
+    g.fillStyle = '#4a2c14'; g.fillRect(0, skirt, w, h - skirt);
+    speckle(g, w, h, 2500, ['rgba(60,30,10,.06)', 'rgba(255,240,210,.05)']);
+  }));
+}
+/** Sash window: sunny sky, hills, white frame, red gingham curtains. */
+function windowTex() {
+  return lazyTex('window', () => canvasTex(256, 320, (g, w, h) => {
+    const sky = g.createLinearGradient(0, 0, 0, h); sky.addColorStop(0, '#6fb2ea'); sky.addColorStop(0.7, '#d8eef8');
+    g.fillStyle = sky; g.fillRect(0, 0, w, h);
+    g.fillStyle = 'rgba(255,255,255,.95)'; blob(g, 90, 80, 70, 18, 5); blob(g, 190, 120, 50, 14, 4);
+    g.fillStyle = '#7fb460'; blob(g, 70, 270, 200, 60, 6); g.fillStyle = '#5d9a48'; blob(g, 200, 290, 190, 55, 6);
+    g.fillStyle = '#f4efe2'; g.fillRect(0, 0, w, 16); g.fillRect(0, h - 22, w, 22); g.fillRect(0, 0, 16, h); g.fillRect(w - 16, 0, 16, h);
+    g.fillRect(w / 2 - 5, 0, 10, h); g.fillRect(0, h * 0.48, w, 12);
+    g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(0, h - 22, w, 4);
+    [[0, 1], [w, -1]].forEach(([x0, s]) => {
+      for (let k = 0; k < 6; k++) { g.fillStyle = k % 2 ? '#a8261f' : '#c8372d'; g.fillRect(x0 + s * k * 8 - (s < 0 ? 8 : 0), 0, 8, h); }
+      g.fillStyle = 'rgba(255,255,255,.28)'; for (let y = 0; y < h; y += 12) g.fillRect(s > 0 ? 0 : w - 48, y, 48, 5);
+    });
+  }));
+}
+function doorTex() {
+  return lazyTex('door', () => canvasTex(128, 256, (g, w, h) => {
+    g.fillStyle = '#f4efe2'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#8a5a2b'; g.fillRect(8, 8, w - 16, h - 8);
+    g.strokeStyle = 'rgba(40,20,5,.6)'; g.lineWidth = 4;
+    [[20, 20, 40, 90], [68, 20, 40, 90], [20, 126, 40, 112], [68, 126, 40, 112]].forEach(([x, y, a, b]) => g.strokeRect(x, y, a, b));
+    g.fillStyle = '#d9a441'; g.beginPath(); g.arc(104, 132, 6, 0, TAU); g.fill();
+  }));
+}
+/** Retro race poster for the playroom wall. */
+function posterTex() {
+  return lazyTex('poster', () => canvasTex(256, 320, (g, w, h) => {
+    g.fillStyle = '#7a4e17'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#f2e2bf'; g.fillRect(10, 10, w - 20, h - 20);
+    g.fillStyle = '#c8372d'; g.fillRect(10, 10, w - 20, 70);
+    g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = 'bold 40px Georgia, serif';
+    g.fillStyle = '#f7d27a'; g.fillText('WIND-UP', w / 2, 47);
+    g.fillStyle = '#2a1a10'; g.fillText('DERBY', w / 2, 112);
+    g.fillStyle = '#2f6f73'; g.beginPath(); g.arc(w / 2, 196, 54, 0, TAU); g.fill();
+    g.fillStyle = '#f6e7c8'; g.beginPath(); g.arc(w / 2, 196, 40, 0, TAU); g.fill();
+    g.fillStyle = '#2a1a10'; g.font = 'bold 56px Georgia, serif'; g.fillText('5', w / 2, 200);
+    g.font = 'italic bold 20px Georgia, serif'; g.fillStyle = '#c8372d'; g.fillText('Grand Prix 1956', w / 2, 280);
+  }));
+}
+
+/** Grey moon dust with wrapped craters (tiles across the space ground). */
+function regolithTex() {
+  return lazyTex('regolith', () => canvasTex(512, 512, (g, w, h) => {
+    g.fillStyle = '#8b8d92'; g.fillRect(0, 0, w, h);
+    speckle(g, w, h, 16000, ['rgba(40,40,45,.25)', 'rgba(220,220,225,.18)', 'rgba(70,70,78,.2)'], 2.4);
+    for (let k = 0; k < 34; k++) {
+      const cx = rand(0, w), cy = rand(0, h), r = k < 4 ? rand(36, 60) : rand(6, 26);
+      for (const dx of [-w, 0, w]) for (const dy of [-h, 0, h]) {
+        const x = cx + dx, y = cy + dy;
+        const gr = g.createRadialGradient(x - r * 0.2, y - r * 0.2, r * 0.1, x, y, r);
+        gr.addColorStop(0, 'rgba(50,50,56,.55)'); gr.addColorStop(0.85, 'rgba(90,90,96,.25)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+        g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill();
+        g.strokeStyle = 'rgba(225,225,230,.35)'; g.lineWidth = Math.max(1.5, r * 0.12);
+        g.beginPath(); g.arc(x, y, r, Math.PI * 0.9, Math.PI * 1.9); g.stroke();
+      }
+    }
+  }));
+}
+/** Lawn: short blades in several greens. */
+function grassTex() {
+  return lazyTex('grass', () => canvasTex(256, 256, (g, w, h) => {
+    g.fillStyle = '#4f8a3a'; g.fillRect(0, 0, w, h);
+    speckle(g, w, h, 3000, ['rgba(30,70,20,.35)', 'rgba(140,190,90,.25)'], 3);
+    for (let i = 0; i < 2600; i++) {
+      const x = Math.random() * w, y = Math.random() * h, l = rand(4, 10), a = rand(-0.5, 0.5);
+      g.strokeStyle = pick(['#3f7a2e', '#5f9c45', '#6fae4f', '#2f6424', '#7dbb58']); g.lineWidth = rand(0.8, 1.6);
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.sin(a) * l, y - Math.cos(a) * l); g.stroke();
+    }
+  }));
+}
+/** Packed snow with a faint blue tint and sparkles. */
+function snowTex() {
+  return lazyTex('snow', () => canvasTex(256, 256, (g, w, h) => {
+    g.fillStyle = '#e9eff8'; g.fillRect(0, 0, w, h);
+    for (let k = 0; k < 18; k++) { g.fillStyle = `rgba(170,190,225,${rand(0.06, 0.14)})`; blob(g, rand(0, w), rand(0, h), rand(30, 90), rand(10, 26), 4); }
+    speckle(g, w, h, 5000, ['rgba(150,170,210,.18)', 'rgba(255,255,255,.6)'], 2);
+    speckle(g, w, h, 160, ['rgba(200,225,255,1)'], 1.5);
+  }));
+}
+
+/**
+ * Equirectangular sky (canvas row h/2 = horizon). Rows below the horizon are the fog colour, so the
+ * fogged-out ground meets the dome without a seam.
+ */
+function skyTex(key, top, mid, horizon, draw) {
+  return lazyTex('sky-' + key, () => canvasTex(1024, 512, (g, w, h) => {
+    const gr = g.createLinearGradient(0, 0, 0, h / 2); gr.addColorStop(0, top); gr.addColorStop(0.7, mid); gr.addColorStop(1, horizon);
+    g.fillStyle = gr; g.fillRect(0, 0, w, h / 2);
+    draw(g, w, h);
+    g.fillStyle = horizon; g.fillRect(0, h / 2, w, h / 2);
+  }));
+}
+const spaceSkyTex = () => skyTex('space', '#000004', '#05071a', '#0b1030', (g, w, h) => {
+  for (let k = 0; k < 16; k++) { // soft nebulae
+    const x = rand(0, w), y = rand(40, h * 0.45), r = rand(50, 170), col = pick(['110,40,160', '20,110,130', '150,40,80', '60,70,180']);
+    wrapDraw(w, x, (xx) => {
+      const gr = g.createRadialGradient(xx, y, 0, xx, y, r); gr.addColorStop(0, `rgba(${col},.22)`); gr.addColorStop(1, `rgba(${col},0)`);
+      g.fillStyle = gr; g.fillRect(xx - r, y - r, r * 2, r * 2);
+    });
+  }
+  speckle(g, w, h / 2, 2500, ['rgba(255,255,255,.25)', 'rgba(180,200,255,.2)'], 1.2); // faint star dust (real stars are Points)
+});
+const gardenSkyTex = () => skyTex('garden', '#3d8fd9', '#8cc2ec', '#cfe6f0', (g, w, h) => {
+  for (let k = 0; k < 18; k++) {
+    const x = rand(0, w), y = rand(60, h * 0.4), len = rand(50, 130), r = rand(14, 28);
+    wrapDraw(w, x, (xx) => { g.fillStyle = 'rgba(205,220,235,.9)'; blob(g, xx, y + r * 0.35, len, r, 6); g.fillStyle = 'rgba(255,255,255,.95)'; blob(g, xx, y, len, r, 6); });
+  }
+  // distant treeline: a hazy far row, then a darker near row, sitting on the horizon
+  g.fillStyle = '#9dbca3'; for (let x = 0; x < w; x += 7) { g.beginPath(); g.arc(x, h / 2 - rand(2, 8), rand(7, 14), 0, TAU); g.fill(); }
+  g.fillStyle = '#5f8f5c'; for (let x = 0; x < w; x += 9) { g.beginPath(); g.arc(x, h / 2 + 2 - rand(0, 6), rand(6, 12), 0, TAU); g.fill(); }
+});
+const winterSkyTex = () => skyTex('winter', '#02040f', '#0c1636', '#26324f', (g, w, h) => {
+  for (let k = 0; k < 5; k++) { // faint aurora ribbons
+    const y0 = rand(70, 170), ph = rand(0, TAU), col = pick(['80,220,160', '90,200,210']);
+    for (let s = 0; s < 6; s++) {
+      g.strokeStyle = `rgba(${col},${0.035})`; g.lineWidth = 34 - s * 5; g.beginPath();
+      for (let x = -20; x <= w + 20; x += 16) { const y = y0 + Math.sin(x / w * TAU * 2 + ph) * 22; if (x < 0) g.moveTo(x, y); else g.lineTo(x, y); }
+      g.stroke();
+    }
+  }
+  // moonlit snowy hills with tiny pines
+  g.fillStyle = '#6f82a8'; for (let x = 0; x < w; x += 40) { g.beginPath(); g.arc(x, h / 2 + 30, rand(42, 70), 0, TAU); g.fill(); }
+  g.fillStyle = '#1b2a40';
+  for (let i = 0; i < 90; i++) { const x = rand(0, w), y = h / 2 - rand(-2, 12), s = rand(3, 7); g.beginPath(); g.moveTo(x, y - s * 2.4); g.lineTo(x + s, y); g.lineTo(x - s, y); g.fill(); }
+});
+/** Banded gas giant. */
+function planetTex() {
+  return lazyTex('planet', () => canvasTex(512, 256, (g, w, h) => {
+    const cols = ['#e3bd84', '#c98c4f', '#f0d9ad', '#a8673a', '#e8c48f', '#b97845', '#f3e2c0'];
+    for (let y = 0; y < h; y += 2) {
+      const b = Math.floor((y / h) * cols.length * 1.6 + Math.sin(y * 0.11) * 1.3) % cols.length;
+      g.fillStyle = cols[(b + cols.length) % cols.length]; g.fillRect(0, y, w, 2);
+    }
+    for (let i = 0; i < 40; i++) { g.strokeStyle = 'rgba(90,50,20,.25)'; g.lineWidth = rand(1, 3); g.beginPath(); const y = rand(0, h); g.moveTo(0, y); for (let x = 0; x <= w; x += 16) g.lineTo(x, y + Math.sin(x * 0.05 + i) * 3); g.stroke(); }
+    g.fillStyle = 'rgba(170,70,40,.75)'; g.beginPath(); g.ellipse(w * 0.62, h * 0.62, 26, 12, 0, 0, TAU); g.fill();
+  }));
+}
+/** Planet ring: concentric bands; RingGeometry's planar UVs map the square straight onto the ring. */
+function ringTex() {
+  return lazyTex('planetRing', () => {
+    const t = canvasTex(512, 512, (g, w, h) => {
+      for (let r = 256; r > 160; r -= 2) { g.strokeStyle = `rgba(230,205,160,${(0.25 + 0.6 * Math.abs(Math.sin(r * 0.21)) * (r > 232 || r < 175 ? 0.4 : 1)).toFixed(2)})`; g.lineWidth = 2.2; g.beginPath(); g.arc(256, 256, r, 0, TAU); g.stroke(); }
+    });
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    return t;
+  });
+}
+/** Daisy head: white petals on transparent, tinted per instance. */
+function petalTex() {
+  return lazyTex('petals', () => {
+    const t = canvasTex(128, 128, (g, w, h) => {
+      g.clearRect(0, 0, w, h);
+      for (let k = 0; k < 14; k++) {
+        g.save(); g.translate(64, 64); g.rotate((k / 14) * TAU); g.fillStyle = '#ffffff'; g.strokeStyle = 'rgba(0,0,0,.12)'; g.lineWidth = 2;
+        g.beginPath(); g.ellipse(0, -36, 9, 26, 0, 0, TAU); g.fill(); g.stroke(); g.restore();
+      }
+    });
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    return t;
+  });
+}
+function mushroomTex() {
+  return lazyTex('mushroom', () => canvasTex(256, 128, (g, w, h) => {
+    g.fillStyle = '#c8372d'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#f6efe0';
+    for (let k = 0; k < 22; k++) { const x = rand(0, w), y = rand(8, h * 0.85), r = rand(5, 11); wrapDraw(w, x, (xx) => { g.beginPath(); g.ellipse(xx, y, r, r * 0.8, 0, 0, TAU); g.fill(); }); }
+  }));
+}
+/* ---- Scenery object looks (see SCENERY.looks): balls, ramps, tokens, barriers ---- */
+/** Ball planets: 0 rusty Mars, 1 banded ice giant, 2 Earth-like, 3 frosty moon. */
+function planetBallTex(k) {
+  k %= 4;
+  return lazyTex('pball' + k, () => canvasTex(256, 128, (g, w, h) => {
+    if (k === 1) {
+      for (let y = 0; y < h; y += 2) { g.fillStyle = `hsl(${205 + Math.sin(y * 0.15) * 14},${55 + Math.sin(y * 0.4) * 15}%,${50 + Math.sin(y * 0.23) * 14}%)`; g.fillRect(0, y, w, 2); }
+      return;
+    }
+    g.fillStyle = ['#b5532c', '', '#2f6fb7', '#cfe3ea'][k]; g.fillRect(0, 0, w, h);
+    if (k === 2) { g.fillStyle = '#3c9a4f'; for (let i = 0; i < 9; i++) wrapDraw(w, rand(0, w), (x) => blob(g, x, rand(25, 105), rand(20, 60), rand(10, 20), 4)); g.fillStyle = '#f4f7fc'; g.fillRect(0, 0, w, 10); g.fillRect(0, h - 10, w, 10); }
+    else speckle(g, w, h, 1500, k ? ['rgba(120,160,190,.3)', 'rgba(255,255,255,.4)'] : ['rgba(80,25,10,.35)', 'rgba(230,140,90,.3)'], 4);
+  }));
+}
+function ladybugTex() {
+  return lazyTex('ladybug', () => canvasTex(256, 128, (g, w, h) => {
+    g.fillStyle = '#d42a1e'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#111'; g.fillRect(w / 2 - 4, 0, 8, h); g.fillRect(0, 0, 18, h); g.fillRect(w - 18, 0, 18, h); // wing seam + head side
+    [[60, 40], [90, 80], [50, 95], [166, 40], [196, 80], [206, 30]].forEach(([x, y]) => { g.beginPath(); g.ellipse(x, y, 13, 10, 0, 0, TAU); g.fill(); });
+  }));
+}
+function ornamentTex(hex) {
+  return lazyTex('ornament' + hex, () => canvasTex(256, 128, (g, w, h) => {
+    g.fillStyle = hex; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#f2c230'; g.fillRect(0, h * 0.42, w, 6); g.fillRect(0, h * 0.58 - 6, w, 6);
+    g.fillStyle = 'rgba(255,255,255,.85)'; for (let x = 8; x < w; x += 21) { g.beginPath(); g.arc(x, h / 2, 3.5, 0, TAU); g.fill(); }
+    g.fillStyle = 'rgba(255,255,255,.25)'; for (let x = 0; x < w; x += 32) for (const y of [h * 0.22, h * 0.78]) { g.beginPath(); g.moveTo(x, y - 7); g.lineTo(x + 6, y); g.lineTo(x, y + 7); g.lineTo(x - 6, y); g.fill(); }
+  }));
+}
+/** Riveted steel launch ramp with a hazard stripe at the low edge (slope v = 0 → 1 runs up the ramp). */
+function launchRampTex() {
+  return lazyTex('launchRamp', () => canvasTex(256, 256, (g, w, h) => {
+    g.fillStyle = '#8d949c'; g.fillRect(0, 0, w, h);
+    speckle(g, w, h, 1500, ['rgba(0,0,0,.12)', 'rgba(255,255,255,.12)']);
+    g.strokeStyle = 'rgba(30,35,40,.6)'; g.lineWidth = 3;
+    for (let y = 0; y < h; y += 64) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+    g.fillStyle = '#4a5058'; for (let y = 10; y < h; y += 64) for (let x = 12; x < w; x += 28) { g.beginPath(); g.arc(x, y, 3, 0, TAU); g.fill(); }
+    for (let x = -h; x < w; x += 28) { g.fillStyle = (x / 28) % 2 ? '#f2c230' : '#1b1b1f'; g.beginPath(); g.moveTo(x, h); g.lineTo(x + 28, h); g.lineTo(x + 52, h - 34); g.lineTo(x + 24, h - 34); g.fill(); }
+  }));
+}
+function plankRampTex() {
+  return lazyTex('plankRamp', () => canvasTex(256, 256, (g, w, h) => {
+    for (let p = 0; p < 4; p++) {
+      g.fillStyle = `hsl(30, 45%, ${44 + p % 2 * 6}%)`; g.fillRect(p * 64, 0, 64, h);
+      for (let i = 0; i < 14; i++) { g.strokeStyle = 'rgba(70,35,10,.25)'; g.lineWidth = 1.5; const x = p * 64 + rand(4, 60); g.beginPath(); g.moveTo(x, 0); g.bezierCurveTo(x + rand(-6, 6), h / 3, x + rand(-6, 6), h * 2 / 3, x, h); g.stroke(); }
+      g.fillStyle = 'rgba(30,15,5,.7)'; g.fillRect(p * 64, 0, 3, h);
+      g.fillStyle = '#5a5f66'; [30, 226].forEach((y) => { g.beginPath(); g.arc(p * 64 + 32, y, 3.5, 0, TAU); g.fill(); });
+    }
+  }));
+}
+function starTokenTex() {
+  return lazyTex('starToken', () => canvasTex(128, 128, (g, w, h) => {
+    const gr = g.createRadialGradient(50, 45, 5, 64, 64, 64); gr.addColorStop(0, '#fff3b0'); gr.addColorStop(0.6, '#e0b23a'); gr.addColorStop(1, '#8a6414');
+    g.fillStyle = gr; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#fff6cf'; g.beginPath();
+    for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + (k * Math.PI) / 5, r = k % 2 ? 20 : 46; g.lineTo(64 + Math.cos(a) * r, 64 + Math.sin(a) * r); }
+    g.fill(); g.strokeStyle = '#8a6414'; g.lineWidth = 3; g.stroke();
+  }));
+}
+function daisyTokenTex() {
+  return lazyTex('daisyToken', () => canvasTex(128, 128, (g, w, h) => {
+    g.fillStyle = '#4f8a3a'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#ffffff';
+    for (let k = 0; k < 12; k++) { g.save(); g.translate(64, 64); g.rotate((k / 12) * TAU); g.beginPath(); g.ellipse(0, -32, 9, 22, 0, 0, TAU); g.fill(); g.restore(); }
+    g.fillStyle = '#f2b705'; g.beginPath(); g.arc(64, 64, 16, 0, TAU); g.fill();
+  }));
+}
+function cookieTex() {
+  return lazyTex('cookie', () => canvasTex(128, 128, (g, w, h) => {
+    g.fillStyle = '#b8743a'; g.fillRect(0, 0, w, h);
+    speckle(g, w, h, 600, ['rgba(90,45,15,.35)', 'rgba(230,170,110,.3)'], 3);
+    g.strokeStyle = '#fbf6ee'; g.lineWidth = 5; g.lineCap = 'round';
+    g.beginPath(); g.arc(64, 64, 42, 0, TAU); g.stroke();
+    for (let k = 0; k < 6; k++) { const a = (k / 6) * TAU; g.beginPath(); g.moveTo(64, 64); g.lineTo(64 + Math.cos(a) * 30, 64 + Math.sin(a) * 30); g.stroke(); }
+    g.fillStyle = '#c8372d'; g.beginPath(); g.arc(64, 64, 7, 0, TAU); g.fill();
+  }));
+}
+/** Bark along a log barrier (u around, v along the log). */
+function barkTex() {
+  return lazyTex('bark', () => canvasTex(128, 256, (g, w, h) => {
+    g.fillStyle = '#6b4523'; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 70; i++) { g.strokeStyle = pick(['rgba(40,22,8,.6)', 'rgba(140,100,60,.35)']); g.lineWidth = rand(1, 3); const x = rand(0, w); g.beginPath(); g.moveTo(x, rand(0, h)); g.lineTo(x + rand(-3, 3), rand(0, h)); g.stroke(); }
+    g.fillStyle = 'rgba(70,110,40,.5)'; for (let i = 0; i < 6; i++) blob(g, rand(0, w), rand(0, h), 14, 5, 3); // moss
+  }));
+}
+function endGrainTex() {
+  return lazyTex('endGrain', () => canvasTex(64, 64, (g, w, h) => {
+    g.fillStyle = '#d9b27a'; g.fillRect(0, 0, w, h);
+    g.strokeStyle = 'rgba(120,70,30,.5)'; g.lineWidth = 1.5;
+    for (let r = 4; r < 30; r += 4) { g.beginPath(); g.arc(32, 32, r, 0, TAU); g.stroke(); }
+    g.strokeStyle = '#5a3418'; g.lineWidth = 4; g.beginPath(); g.arc(32, 32, 30, 0, TAU); g.stroke();
+  }));
+}
+/** Candy-cane stripes, diagonal so they spiral round the cylinder; tiles seamlessly in u and v. */
+function candyTex() {
+  return lazyTex('candy', () => {
+    const t = canvasTex(128, 128, (g, w, h) => {
+      g.fillStyle = '#fbf6ee'; g.fillRect(0, 0, w, h);
+      g.fillStyle = '#d42a1e';
+      for (let k = -2; k < 4; k++) { const o = k * 64; g.beginPath(); g.moveTo(o, 0); g.lineTo(o + 26, 0); g.lineTo(o + 26 + w, h); g.lineTo(o + w, h); g.fill(); }
+      g.fillStyle = '#3c9a4f'; for (let k = -2; k < 4; k++) { const o = k * 64 + 36; g.beginPath(); g.moveTo(o, 0); g.lineTo(o + 6, 0); g.lineTo(o + 6 + w, h); g.lineTo(o + w, h); g.fill(); }
+    });
+    t.repeat.set(1, 6);
+    return t;
+  });
+}
+
+/** Gift wrap with a cross ribbon. */
+function giftTex(hex, ribbon) {
+  return lazyTex('gift' + hex + ribbon, () => canvasTex(128, 128, (g, w, h) => {
+    g.fillStyle = hex; g.fillRect(0, 0, w, h);
+    g.fillStyle = 'rgba(255,255,255,.18)'; for (let y = 8; y < h; y += 22) for (let x = (y / 22) % 2 ? 4 : 15; x < w; x += 22) { g.beginPath(); g.arc(x, y, 3.5, 0, TAU); g.fill(); }
+    g.fillStyle = ribbon; g.fillRect(w / 2 - 9, 0, 18, h); g.fillRect(0, h / 2 - 9, w, 18);
+    g.fillStyle = 'rgba(0,0,0,.15)'; g.fillRect(w / 2 + 6, 0, 3, h); g.fillRect(0, h / 2 + 6, w, 3);
+  }));
+}
+
 /** Weathered tin litho texture for a car. Caps (car sides) use UVs in shape space (x∈[-2.4,2.4], y∈[0.3,1.8]). */
 function tinTexture(hex, withWindows) {
   const base = new THREE.Color(hex);
@@ -1158,6 +1518,14 @@ TEX.dot = canvasTex(64, 64, (g, w, h) => {
   g.fillStyle = gr; g.fillRect(0, 0, w, h);
 }, { srgb: false });
 TEX.dot.wrapS = TEX.dot.wrapT = THREE.ClampToEdgeWrapping;
+
+/*
+ * Depth layering for the flat stack ground → road (y 0.03) → decals (0.05–0.07). A few hundredths of a unit
+ * can't be resolved by the depth buffer far away, so the layers flicker; polygon offset pushes the ground
+ * back and pulls decals forward in depth instead, which works at any distance and viewing angle.
+ */
+const DEPTH_GROUND = { polygonOffset: true, polygonOffsetFactor: 4, polygonOffsetUnits: 4 };
+const DEPTH_DECAL = { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 };
 
 /* Shared materials */
 const MAT = {
@@ -1335,6 +1703,46 @@ function buildCupObstacle(design, k) {
     [0.06, 3.4].forEach((y) => { const rim = new THREE.Mesh(new THREE.TorusGeometry(1.27, 0.07, 6, 28).rotateX(Math.PI / 2), MAT.chrome); rim.position.y = y; g.add(rim); });
     return { mesh: g, h: 3.5 };
   }
+  if (design === 'fuel') {
+    // space: fuel canister with a hazard band and a valve cap
+    // low metalness: a mirror-like tin only reflects the near-black space sky and reads as dark navy
+    const tin = new THREE.MeshStandardMaterial({ color: [0xe8ecef, 0xf2c230, 0xc8372d][k % 3], metalness: 0.2, roughness: 0.45 });
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(1.27, 1.27, 3.2, 24), tin); body.position.y = 1.6; body.castShadow = true; g.add(body);
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(1.29, 1.29, 0.7, 24, 1, true), new THREE.MeshStandardMaterial({ map: launchRampTex(), roughness: 0.5 }));
+    band.position.y = 1.6; g.add(band);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.27, 0.45, 24), MAT.chrome); cap.position.y = 3.42; g.add(cap);
+    const valve = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.6, 10), MAT.brass); valve.position.y = 3.9; g.add(valve);
+    return { mesh: g, h: 4.2 };
+  }
+  if (design === 'pot') {
+    // garden: terracotta flower pot with a sprouting plant
+    const clay = new THREE.MeshStandardMaterial({ color: 0xc0623a, roughness: 0.85 });
+    const pot = new THREE.Mesh(new THREE.CylinderGeometry(1.27, 0.95, 2.6, 20), clay); pot.position.y = 1.3; pot.castShadow = true; g.add(pot);
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(1.33, 1.33, 0.5, 20), clay); rim.position.y = 2.5; g.add(rim);
+    const soil = new THREE.Mesh(new THREE.CircleGeometry(1.15, 20).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x3a2412, roughness: 1 })); soil.position.y = 2.6; g.add(soil);
+    const leaf = new THREE.MeshStandardMaterial({ color: 0x4f9a3a, roughness: 0.6, side: THREE.DoubleSide });
+    for (let i = 0; i < 5; i++) {
+      const l = new THREE.Mesh(new THREE.SphereGeometry(0.5, 10, 6).scale(1, 0.25, 2.2), leaf);
+      l.position.set(0, 3.2 + i * 0.12, 0); l.rotation.set(0.6, (i / 5) * TAU, 0); l.translateZ(0.7); g.add(l);
+    }
+    const bloom = new THREE.Mesh(new THREE.SphereGeometry(0.45, 12, 8), new THREE.MeshStandardMaterial({ color: [0xe85a8a, 0xf2c230, 0xc8372d][k % 3], roughness: 0.5 }));
+    bloom.position.y = 4.1; g.add(bloom);
+    return { mesh: g, h: 4.4 };
+  }
+  if (design === 'globe') {
+    // winter: snow globe with a tiny pine inside. Bold red base, gold trims and a tinted glass so it stands out
+    // against the white snow and candy-cane barriers (a clear, white globe vanished into the scenery).
+    const red = new THREE.MeshStandardMaterial({ color: [0xc8372d, 0x2f6fb7, 0x3c9a4f][k % 3], roughness: 0.3, metalness: 0.1 });
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.27, 1.0, 24), red); base.position.y = 0.5; base.castShadow = true; g.add(base);
+    [0.08, 0.95].forEach((y) => { const t = new THREE.Mesh(new THREE.TorusGeometry(y < 0.5 ? 1.26 : 1.1, 0.08, 6, 24).rotateX(Math.PI / 2), MAT.brass); t.position.y = y; g.add(t); });
+    const snow = new THREE.Mesh(new THREE.SphereGeometry(1.0, 20, 10, 0, TAU, Math.PI / 2, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xf4f7fc, roughness: 0.9 }));
+    snow.position.y = 2.1; g.add(snow);
+    const tree = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.3, 8), new THREE.MeshStandardMaterial({ color: 0x1f8a3a, roughness: 0.6 })); tree.position.y = 2.65; g.add(tree);
+    const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.2), new THREE.MeshBasicMaterial({ color: 0xffe066, toneMapped: false })); star.position.y = 3.35; g.add(star);
+    const glass = new THREE.Mesh(new THREE.SphereGeometry(1.2, 24, 16), new THREE.MeshPhysicalMaterial({ color: 0x7fd0ff, roughness: 0.05, transparent: true, opacity: 0.55, clearcoat: 1, envMapIntensity: 2 }));
+    glass.position.y = 2.15; g.add(glass);
+    return { mesh: g, h: 3.4 };
+  }
   if (design === 'spool') {
     const wood = new THREE.MeshStandardMaterial({ color: 0xdcb27a, roughness: 0.7 });
     const thread = new THREE.MeshStandardMaterial({ map: threadTex(), color: [0xc8372d, 0x2f6fb7, 0x3c9a4f, 0x8a5cc4][k % 4], roughness: 0.8 });
@@ -1365,6 +1773,45 @@ function buildRampGeometry(L, W, H) {
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   geo.computeVertexNormals();
   return geo;
+}
+
+/* ---- Scenery props (decor only, never on the road, so no colliders) ---- */
+/** Tin toy rocket on four fins, ~34 tall at scale 1, base at y = 0. */
+function buildToyRocket(bodyHex, trimHex) {
+  const g = new THREE.Group();
+  const tin = new THREE.MeshStandardMaterial({ color: bodyHex, metalness: 0.55, roughness: 0.35 });
+  const trim = new THREE.MeshStandardMaterial({ color: trimHex, metalness: 0.55, roughness: 0.35 });
+  const prof = [[0, 2.5], [2.6, 2.5], [3.3, 6], [3.5, 16], [3.2, 24]].map(([r, y]) => new THREE.Vector2(r, y));
+  const add = (m, x, y, z) => { m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
+  add(new THREE.Mesh(new THREE.LatheGeometry(prof, 28), tin), 0, 0, 0);
+  add(new THREE.Mesh(new THREE.ConeGeometry(3.2, 10, 28), trim), 0, 29, 0);
+  add(new THREE.Mesh(new THREE.CylinderGeometry(1.7, 2.4, 2.5, 20), MAT.rubber), 0, 1.25, 0);
+  add(new THREE.Mesh(new THREE.TorusGeometry(3.45, 0.35, 8, 28).rotateX(Math.PI / 2), trim), 0, 12, 0);
+  add(new THREE.Mesh(new THREE.CircleGeometry(1.5, 20), MAT.glass), 0, 19, 3.42);
+  add(new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.25, 8, 20), MAT.brass), 0, 19, 3.42);
+  for (let k = 0; k < 4; k++) {
+    const a = (k / 4) * TAU + Math.PI / 4;
+    const fin = add(new THREE.Mesh(new THREE.BoxGeometry(0.5, 9, 4.6), trim), Math.sin(a) * 4.6, 4.5, Math.cos(a) * 4.6);
+    fin.rotation.y = a;
+  }
+  return g;
+}
+/** Three-ball snowman with hat, scarf and carrot nose, ~30 tall, facing +Z. */
+function buildSnowman() {
+  const g = new THREE.Group();
+  const snow = new THREE.MeshStandardMaterial({ color: 0xf4f7fc, roughness: 0.9 });
+  const coal = new THREE.MeshStandardMaterial({ color: 0x1b1b1f, roughness: 0.6 });
+  const add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
+  add(new THREE.SphereGeometry(7, 24, 16), snow, 0, 6.3, 0);
+  add(new THREE.SphereGeometry(5, 24, 16), snow, 0, 15.5, 0);
+  add(new THREE.SphereGeometry(3.6, 24, 16), snow, 0, 22.6, 0);
+  [-1.2, 1.2].forEach((x) => add(new THREE.SphereGeometry(0.45, 8, 6), coal, x, 23.4, 3.2));
+  [13.5, 16, 18.2].forEach((y) => add(new THREE.SphereGeometry(0.5, 8, 6), coal, 0, y, Math.sqrt(25 - (y - 15.5) ** 2) + 0.15));
+  add(new THREE.ConeGeometry(0.55, 3.2, 10).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xe8731c, roughness: 0.6 }), 0, 22.4, 4.9);
+  add(new THREE.TorusGeometry(3.4, 0.9, 10, 24).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: pick([0xc8372d, 0x2f6fb7, 0x3c9a4f]), roughness: 0.8 }), 0, 19.3, 0);
+  add(new THREE.CylinderGeometry(3.9, 3.9, 0.5, 20), coal, 0, 25.6, 0);
+  add(new THREE.CylinderGeometry(2.5, 2.5, 4.4, 20), coal, 0, 27.9, 0);
+  return g;
 }
 
 /* =====================================================================
@@ -1676,8 +2123,9 @@ function generateLevel() {
 }
 
 /**
- * Every object family has three interchangeable looks. Collision shapes, sizes and damage are identical
- * across looks, so the balance never depends on which one a level rolls.
+ * Every object family has three interchangeable playroom looks; each other scenery has its own looks
+ * (SCENERY[k].looks: planets, logs, candy canes...). Collision shapes, sizes and damage are identical
+ * across all looks, so the balance never depends on which one a level rolls.
  */
 const DESIGNS = {
   ball: ['marble', 'basketball', 'billiard'],
@@ -1688,11 +2136,69 @@ const DESIGNS = {
   pad: ['chevron', 'bolt', 'stripes'],
   pendulum: ['clock', 'crane', 'yoyo']
 };
-const randomTheme = () => Object.fromEntries(Object.entries(DESIGNS).map(([k, v]) => [k, pick(v)]));
+/**
+ * One look per family for a level. A scenery's `looks` narrows or replaces the choices (space gets planets,
+ * neon tubes...); keep = the previous level's looks, reused for families the new scenery still allows.
+ */
+const randomTheme = (scenery = null, keep = null) => Object.fromEntries(Object.entries(DESIGNS).map(([k, v]) => {
+  const opts = (scenery && scenery.looks && scenery.looks[k]) || v;
+  return [k, keep && opts.includes(keep[k]) ? keep[k] : pick(opts)];
+}));
+
+/**
+ * Sceneries: what surrounds the track (ground, backdrop, decor, light, fog). Purely visual; the track,
+ * obstacles and physics are identical in all of them. fog = [colour, near, far]; ground tiles every `tile`
+ * units; env = reflection-map gradient/lamps for buildEnvironment (null = the default warm room).
+ */
+const SCENERY = {
+  room: {
+    label: 'Playroom', fog: [0x3a2718, 320, 1500], hemi: [0xfff1d6, 0x3a2412, 0.65], sun: [0xffe2b0, 2.3],
+    ground: () => TEX.wood, tile: 166, rough: 0.55, env: null
+  },
+  space: {
+    label: 'Space', fog: [0x0b1030, 380, 1300], hemi: [0xa8b4ff, 0x23233a, 0.5], sun: [0xffffff, 2.7],
+    ground: regolithTex, tile: 140, rough: 0.95, tint: 0x9da0a8, // dimmed: bare grey dust under a 2.7 sun glares
+    car: { env: 1.9, lift: 0.2 }, // tin paint is half metal: under a dark sky it needs stronger reflections + a little self-light
+    looks: { ball: ['planet'], ramp: ['launch'], token: ['star'], wall: ['neon'], cup: ['fuel'], pendulum: ['ufo'], pad: ['warp'] },
+    // reflections: dusk-blue above, lit grey moon dust below; a near-black map turns every metal surface black
+    env: { stops: ['#5a5f8a', '#2a2e50', '#6a6c76', '#3a3b44'], lamps: [[20, 35, 10, 22, 22], [-30, 10, -20, 10, 10]], lamp: [9, 9, 8.5] }
+  },
+  garden: {
+    label: 'Garden', fog: [0xcfe6f0, 300, 1100], hemi: [0xe4f3ff, 0x4f7a32, 0.7], sun: [0xfff2d2, 2.5],
+    ground: grassTex, tile: 30, rough: 0.9,
+    looks: { ball: ['ladybug'], ramp: ['plank'], token: ['daisy'], wall: ['log'], cup: ['pot'], pendulum: ['hive'], pad: ['leaf'] },
+    env: { stops: ['#d8efff', '#8cc4ef', '#6f9a4a', '#3e5a26'], lamps: [[25, 35, 15, 20, 20]], lamp: [8, 7.5, 6] }
+  },
+  winter: {
+    label: 'Winter Night', fog: [0x26324f, 260, 1000], hemi: [0xc4d6ff, 0x8a9abb, 0.8], sun: [0xdfe8ff, 1.8],
+    ground: snowTex, tile: 60, rough: 0.8, car: { env: 1.6, lift: 0.14 },
+    looks: { ball: ['ornament'], ramp: ['gift'], token: ['cookie'], wall: ['candy'], cup: ['globe'], pendulum: ['bell'], pad: ['ice'] },
+    env: { stops: ['#a9bde6', '#53689a', '#cfd9ea', '#8796b0'], lamps: [[-20, 30, 10, 14, 14], [25, 12, -15, 8, 8]], lamp: [5, 5.5, 7] }
+  }
+};
+Object.entries(SCENERY).forEach(([k, s]) => (s.key = k));
+const SCENERY_KEYS = Object.keys(SCENERY);
+
+/** Points the global scene (background, fog, lights, reflections) at a scenery and returns it. */
+function applyScenery(key) {
+  const S = SCENERY[key] || SCENERY.room;
+  scene.background.set(S.fog[0]);
+  scene.fog.color.set(S.fog[0]); scene.fog.near = S.fog[1]; scene.fog.far = S.fog[2];
+  hemi.color.set(S.hemi[0]); hemi.groundColor.set(S.hemi[1]); hemi.intensity = S.hemi[2];
+  sun.color.set(S.sun[0]); sun.intensity = S.sun[1];
+  if (!ENV_CACHE[S.key]) ENV_CACHE[S.key] = buildEnvironment(S.env.stops, S.env.lamps, S.env.lamp); // built on first use, then kept
+  scene.environment = ENV_CACHE[S.key];
+  return S;
+}
+/** Saved string option ('wud-' prefix, like the boolean toggles). */
+const loadPref = (k, d) => { try { const v = localStorage.getItem('wud-' + k); return v === null ? d : v; } catch (e) { return d; } };
+const savePref = (k, v) => { try { localStorage.setItem('wud-' + k, v); } catch (e) { /* storage blocked */ } };
 
 class World {
-  constructor(track, theme) {
-    this.track = track; this.theme = theme;
+  /** theme = per-family object looks (DESIGNS); scenery = surroundings (SCENERY entry, already applied to the scene). */
+  constructor(track, theme, scenery = SCENERY.room) {
+    this.track = track; this.theme = theme; this.scenery = scenery;
+    this.sky = null; this.snow = null;
     this.group = new THREE.Group(); scene.add(this.group); // everything for this level, freed by dispose()
     this.owned = [];     // per-level textures to free on dispose (cached theme textures are kept)
     this.statics = [];   // { kind:'circle'|'capsule', ..., box: Box3, dmg }
@@ -1707,12 +2213,15 @@ class World {
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     tr.pts.forEach((p) => { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z); });
     this.bounds = { cx: (minX + maxX) / 2, cz: (minZ + maxZ) / 2, r: Math.max(maxX - minX, maxZ - minZ) / 2 };
+    // playroom half-size: every track point is within bounds.r of the centre on each axis, so walls keep 240 clear;
+    // that also leaves room for the decor (book stack ≤ r + 225) and the attract orbit (≤ 1.3r + 45)
+    this.roomHalf = this.bounds.r + 240;
     this.layoutSpecials();
     this.reserved = (i, margin = 14) => {
       if (i > N - 50 || i < 12) return true; // start grid & line
       return Object.values(this.special).some((s) => Math.abs(tr.diff(i, s)) < margin);
     };
-    this.buildTable(); this.buildTrackMesh(); this.buildStart(); this.buildPits(); this.buildRamps();
+    this.buildGround(); this.buildTrackMesh(); this.buildStart(); this.buildPits(); this.buildRamps();
     this.pendIdx.forEach((i, k) => this.buildPendulum(i, k === 0 ? 0 : rand(1.2, 2.4)));
     this.buildBarriers(); this.buildCups(); this.buildBoostPads(); this.buildCoins(); this.buildMarbles(); this.buildDecor();
   }
@@ -1723,7 +2232,7 @@ class World {
     scene.remove(this.group);
     const shared = new Set(Object.values(MAT));
     this.group.traverse((o) => {
-      if (o.geometry) o.geometry.dispose();
+      if (o.geometry && !o.isSprite) o.geometry.dispose(); // sprites share one internal geometry
       if (o.isInstancedMesh) o.dispose();
       const ms = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
       ms.forEach((m) => { if (!shared.has(m)) m.dispose(); });
@@ -1772,7 +2281,7 @@ class World {
     spots.forEach((i, n) => {
       const lat = (n % 2 === 0 ? -1 : 1) * W / 2;
       const p = tr.point(i, lat);
-      const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.9, depthWrite: false });
+      const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.9, depthWrite: false, ...DEPTH_DECAL });
       const mesh = new THREE.Mesh(geo, mat); mesh.position.set(p.x, 0.06, p.z); mesh.rotation.y = tr.heading(i);
       this.add(mesh);
       this.boostPads.push({ idx: i, lat, w: W, half: Math.ceil(L / 2 / tr.spacing), mesh, mat });
@@ -1786,9 +2295,90 @@ class World {
       Math.abs(tr.lateral(car.pos.x, car.pos.z, car.idx) - b.lat) <= b.w / 2) || null;
   }
 
-  buildTable() {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(1000, 1000), new THREE.MeshStandardMaterial({ map: TEX.wood, roughness: 0.55, metalness: 0.05 }));
-    m.rotation.x = -Math.PI / 2; m.receiveShadow = true; this.add(m);
+  /**
+   * Ground under the loop, centred on it. Playroom: a floor exactly as big as the room. Open sceneries: far
+   * larger than the fog distance, so its edge is never seen (it fades into the sky dome's horizon colour).
+   */
+  buildGround() {
+    const B = this.bounds, S = this.scenery, size = S.key === 'room' ? 2 * this.roomHalf : 4000;
+    const tex = S.ground(); tex.repeat.set(size / S.tile, size / S.tile); // cached texture, only one ground at a time
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshStandardMaterial({ map: tex, color: S.tint ?? 0xffffff, roughness: S.rough, metalness: 0.05, ...DEPTH_GROUND }));
+    m.rotation.x = -Math.PI / 2; m.position.set(B.cx, 0, B.cz); m.receiveShadow = true; this.add(m);
+  }
+
+  /** Closed playroom around the floor: wallpapered walls, ceiling, windows, a door and a poster (unlit, fogged). */
+  buildRoomShell() {
+    const B = this.bounds, S = this.roomHalf, H = 320;
+    const tex = wallpaperTex(); tex.repeat.set(Math.round((2 * S) / 120), 1);
+    const wall = new THREE.MeshBasicMaterial({ map: tex, color: 0xd8d0c4, side: THREE.BackSide });
+    const ceil = new THREE.MeshBasicMaterial({ color: 0x6b5238, side: THREE.BackSide });
+    const none = new THREE.MeshBasicMaterial({ visible: false });
+    // box faces: +x −x +y −y +z −z. The floor face stays hidden (the ground plane is the floor).
+    const box = new THREE.Mesh(new THREE.BoxGeometry(2 * S, H, 2 * S), [wall, wall, ceil, none, wall, wall]);
+    box.position.set(B.cx, H / 2 - 0.5, B.cz); this.add(box);
+    // fixtures sit 1.5 in front of the walls (enough depth precision at ~1000 units)
+    const In = S - 1.5;
+    const fixture = (tex2, w, h, x, y, z, ry, bright = 1) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex2, color: new THREE.Color(bright, bright, bright) }));
+      m.position.set(B.cx + x, y, B.cz + z); m.rotation.y = ry; this.add(m);
+    };
+    fixture(windowTex(), 130, 160, -S * 0.45, 150, -In, 0, 1.15);
+    fixture(windowTex(), 130, 160, S * 0.45, 150, -In, 0, 1.15);
+    fixture(windowTex(), 130, 160, -In, 150, S * 0.2, Math.PI / 2, 1.15);
+    fixture(doorTex(), 100, 210, In, 105, S * 0.35, -Math.PI / 2);
+    fixture(posterTex(), 90, 115, -S * 0.3, 150, In, Math.PI);
+    fixture(posterTex(), 90, 115, In, 150, -S * 0.4, -Math.PI / 2);
+  }
+
+  /** Sky dome that follows the camera (see follow()), optionally with crisp point stars. */
+  buildSky(tex, stars = 0) {
+    const sky = new THREE.Group();
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(800, 48, 24), new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false, depthWrite: false, toneMapped: false }));
+    // toneMapped off: three adds fog after tone mapping, so only an untouched dome matches the fogged ground at the horizon
+    dome.renderOrder = -1; sky.add(dome);
+    // two layers: many faint small stars, a few bright ones. Only above the horizon (the ground covers the rest).
+    [[stars, 1.6], [Math.round(stars / 10), 3]].forEach(([n, size]) => {
+      if (!n) return;
+      const pos = new Float32Array(n * 3), col = new Float32Array(n * 3), c = new THREE.Color();
+      for (let i = 0; i < n; i++) {
+        const y = rand(0.04, 1), a = rand(0, TAU), rr = Math.sqrt(1 - y * y); // uniform on the upper cap
+        pos.set([Math.cos(a) * rr * 760, y * 760, Math.sin(a) * rr * 760], i * 3);
+        c.setHSL(pick([0.6, 0.12, 0.02]), rand(0, 0.45), rand(0.55, 0.95)); col.set([c.r, c.g, c.b], i * 3);
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      sky.add(new THREE.Points(geo, new THREE.PointsMaterial({ size, sizeAttenuation: false, vertexColors: true, fog: false, depthWrite: false, transparent: true })));
+    });
+    this.sky = this.add(sky);
+    return sky;
+  }
+  /** Point on the sky at azimuth az / elevation el (radians), distance d from the camera. */
+  skyDir(az, el, d) { return new THREE.Vector3(Math.cos(el) * Math.cos(az) * d, Math.sin(el) * d, Math.cos(el) * Math.sin(az) * d); }
+
+  /** Falling snow in a box that wraps around the camera; flakes are world-fixed, so they parallax correctly. */
+  buildSnow(n) {
+    const size = [240, 110, 240], pos = new Float32Array(n * 3);
+    const S = { n, size, pos, t: 0, ox: new Float32Array(n), oy: new Float32Array(n), oz: new Float32Array(n), v: new Float32Array(n), ph: new Float32Array(n) };
+    for (let i = 0; i < n; i++) { S.ox[i] = rand(0, 1000); S.oy[i] = rand(0, size[1]); S.oz[i] = rand(0, 1000); S.v[i] = rand(5, 10); S.ph[i] = rand(0, TAU); }
+    S.geo = new THREE.BufferGeometry(); S.geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const pts = new THREE.Points(S.geo, new THREE.PointsMaterial({ map: TEX.dot, size: 0.9, color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false }));
+    pts.frustumCulled = false; // positions move every frame, the bounding sphere would be stale
+    this.add(pts); this.snow = S;
+  }
+  /** Per-frame, after the camera moved: keep the sky centred on it and wrap the snow around it. */
+  follow(cam, dt) {
+    if (this.sky) this.sky.position.copy(cam.position);
+    const S = this.snow; if (!S) return;
+    S.t += dt;
+    const [sx, sy, sz] = S.size, c = cam.position, mod = (a, m) => ((a % m) + m) % m;
+    for (let i = 0; i < S.n; i++) {
+      S.oy[i] = mod(S.oy[i] - S.v[i] * dt, sy);
+      const drift = Math.sin(S.t * 0.7 + S.ph[i]) * 2.5;
+      S.pos[i * 3] = c.x - sx / 2 + mod(S.ox[i] + drift - (c.x - sx / 2), sx);
+      S.pos[i * 3 + 1] = S.oy[i];
+      S.pos[i * 3 + 2] = c.z - sz / 2 + mod(S.oz[i] + drift * 0.6 - (c.z - sz / 2), sz);
+    }
+    S.geo.attributes.position.needsUpdate = true;
   }
 
   buildTrackMesh() {
@@ -1811,7 +2401,7 @@ class World {
 
   buildStart() {
     const tr = this.track, h = tr.heading(0), p = tr.pts[0];
-    const line = new THREE.Mesh(new THREE.PlaneGeometry(tr.halfW * 2, 2.4).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: TEX.checker, roughness: 0.6 }));
+    const line = new THREE.Mesh(new THREE.PlaneGeometry(tr.halfW * 2, 2.4).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: TEX.checker, roughness: 0.6, ...DEPTH_DECAL }));
     line.position.set(p.x, 0.05, p.z); line.rotation.y = h; line.receiveShadow = true; this.add(line);
     const arch = new THREE.Group(); arch.position.copy(p); arch.rotation.y = h; this.add(arch);
     const postGeo = new THREE.CylinderGeometry(0.5, 0.5, 13, 6);
@@ -1824,7 +2414,7 @@ class World {
   buildPits() {
     const tr = this.track;
     this.pitIdx.forEach((i) => {
-      const mat = new THREE.MeshBasicMaterial({ map: TEX.pit, color: 0xffc860, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false });
+      const mat = new THREE.MeshBasicMaterial({ map: TEX.pit, color: 0xffc860, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false, ...DEPTH_DECAL });
       const m = new THREE.Mesh(new THREE.PlaneGeometry(tr.halfW * 2 - 0.6, 12).rotateX(-Math.PI / 2), mat);
       const p = tr.pts[i]; m.position.set(p.x, 0.07, p.z); m.rotation.y = tr.heading(i); this.add(m);
       this.pits.push({ idx: i, half: Math.ceil(6 / tr.spacing), mesh: m, mat });
@@ -1852,7 +2442,12 @@ class World {
   rampMesh(wedge, L, W, H) {
     const design = this.theme.ramp;
     if (design !== 'books') {
-      const mat = new THREE.MeshStandardMaterial({ map: design === 'block' ? blockRampTex() : TEX.cardboard, roughness: design === 'block' ? 0.55 : 0.9, side: THREE.DoubleSide });
+      const look = {
+        block: [blockRampTex, 0.55, 0], cardboard: [() => TEX.cardboard, 0.9, 0],
+        launch: [launchRampTex, 0.4, 0.6], plank: [plankRampTex, 0.8, 0],
+        gift: [() => giftTex(pick(['#c8372d', '#2f6fb7', '#3c9a4f', '#8a5cc4']), pick(['#f2c230', '#f6e7c8'])), 0.55, 0]
+      }[design] || [() => TEX.cardboard, 0.9, 0];
+      const mat = new THREE.MeshStandardMaterial({ map: look[0](), roughness: look[1], metalness: look[2], side: THREE.DoubleSide });
       const m = new THREE.Mesh(wedge, mat); m.castShadow = true; m.receiveShadow = true;
       return m;
     }
@@ -1898,7 +2493,49 @@ class World {
     const arm = new THREE.Group(); arm.position.y = 20; g.add(arm);
     const spinners = []; // { mesh, rate }: decorative parts turning about their local Z
     const put = (m, parent, x, y, z) => { m.position.set(x, y, z); m.castShadow = true; parent.add(m); return m; };
-    if (design === 'crane') {
+    if (design === 'ufo') {
+      // space: two antenna masts with blinking tips, a truss beam, a tether and a flying saucer (bob radius 2.2)
+      const steel = new THREE.MeshStandardMaterial({ color: 0xb8c0c8, metalness: 0.8, roughness: 0.3 });
+      const glow = new THREE.MeshBasicMaterial({ color: 0x40e0ff, toneMapped: false });
+      [-1, 1].forEach((sd) => {
+        put(new THREE.Mesh(new THREE.CylinderGeometry(0.6, 1.1, 22, 10), steel), g, sd * span, 11, 0);
+        for (let y = 4; y < 21; y += 4) put(new THREE.Mesh(new THREE.TorusGeometry(1.0, 0.15, 6, 16).rotateX(Math.PI / 2), MAT.chrome), g, sd * span, y, 0);
+        put(new THREE.Mesh(new THREE.SphereGeometry(0.9, 12, 8), glow), g, sd * span, 23, 0);
+      });
+      put(new THREE.Mesh(new THREE.BoxGeometry(span * 2 + 1.6, 1.4, 1.4), steel), g, 0, 21.2, 0);
+      put(new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, L, 6).translate(0, -L / 2, 0), glow), arm, 0, 0, 0);
+      // spinners turn about their local Z: tilt that axis to vertical (outer), then untilt the saucer (inner),
+      // so the spin is about the arm's vertical axis and the saucer stays level
+      const ufo = new THREE.Group(); ufo.position.y = -L; ufo.rotation.x = Math.PI / 2; arm.add(ufo);
+      const body = new THREE.Group(); body.rotation.x = -Math.PI / 2; ufo.add(body);
+      put(new THREE.Mesh(new THREE.SphereGeometry(2.6, 28, 12).scale(1, 0.32, 1), MAT.chrome), body, 0, 0, 0);
+      put(new THREE.Mesh(new THREE.SphereGeometry(1.3, 20, 10, 0, TAU, 0, Math.PI / 2), new THREE.MeshPhysicalMaterial({ color: 0x9fe8ff, roughness: 0.05, clearcoat: 1, transparent: true, opacity: 0.7 })), body, 0, 0.5, 0);
+      for (let k = 0; k < 8; k++) { const a = (k / 8) * TAU; put(new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6), new THREE.MeshBasicMaterial({ color: k % 2 ? 0xff4fd8 : 0xfff04a, toneMapped: false })), body, Math.cos(a) * 2.2, -0.1, Math.sin(a) * 2.2); }
+      spinners.push({ mesh: ufo, rate: 2 });
+    } else if (design === 'hive') {
+      // garden: log posts and beam, a rope and a striped beehive (bob radius 2.2)
+      const bark = new THREE.MeshStandardMaterial({ map: barkTex(), roughness: 0.95 });
+      [-1, 1].forEach((sd) => put(new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.25, 22, 10), bark), g, sd * span, 11, 0));
+      put(new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, span * 2 + 2.4, 10).rotateZ(Math.PI / 2), bark), g, 0, 21.2, 0);
+      [-1, 1].forEach((sd) => put(new THREE.Mesh(new THREE.SphereGeometry(1.6, 10, 8).scale(1.6, 0.8, 1.2), new THREE.MeshStandardMaterial({ color: 0x4f9a3a, roughness: 0.7 })), g, sd * span * 0.5, 22.4, 0));
+      put(new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, L, 6).translate(0, -L / 2, 0), new THREE.MeshStandardMaterial({ color: 0xc8a26a, roughness: 0.9 })), arm, 0, 0, 0);
+      const hive = new THREE.Group(); hive.position.y = -L; arm.add(hive);
+      const straw = [0xe8b84a, 0xd49a2a].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.8 }));
+      [[-1.3, 1.5], [-0.5, 2.2], [0.3, 2.1], [1.1, 1.6], [1.75, 0.9]].forEach(([y, r], k) => put(new THREE.Mesh(new THREE.TorusGeometry(r, 0.5, 10, 24).rotateX(Math.PI / 2), straw[k % 2]), hive, 0, y, 0));
+      put(new THREE.Mesh(new THREE.CircleGeometry(0.5, 12), MAT.rubber), hive, 0, -0.7, 2.25);
+    } else if (design === 'bell') {
+      // winter: candy-cane posts, garland beam with a bow, and a swinging golden bell (bob radius 2.2)
+      const candy = new THREE.MeshStandardMaterial({ map: candyTex(), roughness: 0.25 });
+      [-1, 1].forEach((sd) => put(new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 22, 14), candy), g, sd * span, 11, 0));
+      put(new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.0, span * 2 + 2.4, 10).rotateZ(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x2f6b3a, roughness: 0.9 })), g, 0, 21.2, 0);
+      const red = new THREE.MeshStandardMaterial({ color: 0xc8372d, roughness: 0.5 });
+      [-1, 1].forEach((sd) => { const b = put(new THREE.Mesh(new THREE.TorusGeometry(1.1, 0.4, 8, 16), red), g, sd * 1.1, 22.6, 1.0); b.rotation.z = sd * 0.5; });
+      put(new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, L, 6).translate(0, -L / 2, 0), red), arm, 0, 0, 0);
+      // bottom → top, like the other lathes, so the faces point outward
+      const prof = [[0, -1.5], [2.3, -1.5], [2.3, -1.3], [1.6, -0.4], [1.3, 1.0], [0.9, 1.8], [0, 1.9]].map(([r, y]) => new THREE.Vector2(r, y));
+      put(new THREE.Mesh(new THREE.LatheGeometry(prof, 28), MAT.brass), arm, 0, -L, 0);
+      put(new THREE.Mesh(new THREE.SphereGeometry(0.55, 10, 8), MAT.brass), arm, 0, -L - 1.6, 0);
+    } else if (design === 'crane') {
       // yellow lattice towers, steel beam, chain and a wrecking ball
       const steel = new THREE.MeshStandardMaterial({ color: 0xf2b705, roughness: 0.45, metalness: 0.4 });
       const iron = new THREE.MeshStandardMaterial({ color: 0x3a3d40, roughness: 0.4, metalness: 0.85 });
@@ -2033,7 +2670,33 @@ class World {
       im.castShadow = true; im.receiveShadow = true; this.add(im);
       return;
     }
-    if (design === 'crayon') {
+    const X = (geo) => geo.rotateZ(-Math.PI / 2); // cylinders along the piece's local +X
+    if (design === 'neon') {
+      // space: glowing tube between two chrome sleeves (unlit tube, so it reads as light even at night)
+      parts = [
+        new THREE.InstancedMesh(X(new THREE.CylinderGeometry(0.36, 0.36, 9.2, 12)), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), n),
+        new THREE.InstancedMesh(X(new THREE.CylinderGeometry(0.46, 0.46, 1.1, 14)).translate(-5.15, 0, 0), MAT.chrome, n),
+        new THREE.InstancedMesh(X(new THREE.CylinderGeometry(0.46, 0.46, 1.1, 14)).translate(5.15, 0, 0), MAT.chrome, n)
+      ];
+      palette = [0x40e0ff, 0xff4fd8, 0xfff04a, 0x6aff7a, 0x9a7bff];
+      tint = [0];
+    } else if (design === 'log') {
+      // garden: mossy logs with end grain (cylinder groups: side, top, bottom)
+      const end = new THREE.MeshStandardMaterial({ map: endGrainTex(), roughness: 0.9 });
+      parts = [new THREE.InstancedMesh(X(new THREE.CylinderGeometry(0.47, 0.47, 11.3, 10)), [new THREE.MeshStandardMaterial({ map: barkTex(), roughness: 0.95 }), end, end], n)];
+      palette = [0xffffff, 0xe6d6bf, 0xcdb89a, 0xf2e2c8];
+      tint = [0];
+    } else if (design === 'candy') {
+      // winter: candy-cane sticks with rounded ends
+      const candy = new THREE.MeshStandardMaterial({ map: candyTex(), roughness: 0.25, metalness: 0 });
+      parts = [
+        new THREE.InstancedMesh(X(new THREE.CylinderGeometry(0.44, 0.44, 10.5, 14)), candy, n),
+        new THREE.InstancedMesh(new THREE.SphereGeometry(0.44, 12, 8).translate(5.25, 0, 0), candy, n),
+        new THREE.InstancedMesh(new THREE.SphereGeometry(0.44, 12, 8).translate(-5.25, 0, 0), candy, n)
+      ];
+      palette = [0xffffff];
+      tint = [];
+    } else if (design === 'crayon') {
       const wax = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.75 });
       parts = [
         new THREE.InstancedMesh(new THREE.CylinderGeometry(0.44, 0.44, 9.6, 10).rotateZ(-Math.PI / 2).translate(-0.4, 0, 0), wax, n),
@@ -2081,6 +2744,10 @@ class World {
   /** Material sets [edge, top, bottom] for the level's token look. */
   tokenMaterials() {
     const design = this.theme.token;
+    const set = (faceTex, edge, extra = {}) => { const face = new THREE.MeshStandardMaterial({ map: faceTex, roughness: 0.45, ...extra }); return [[new THREE.MeshStandardMaterial({ color: edge, roughness: 0.45, ...extra }), face, face]]; };
+    if (design === 'star') return set(starTokenTex(), 0xd4a640, { metalness: 0.85, roughness: 0.3 });
+    if (design === 'daisy') return set(daisyTokenTex(), 0x3f7a2e);
+    if (design === 'cookie') return set(cookieTex(), 0x8a5428, { roughness: 0.8 });
     if (design === 'chip') return [0xc8372d, 0x1f4fb8, 0x1d7a3a, 0x222222].map((c) => {
       const face = new THREE.MeshStandardMaterial({ map: chipFaceTex(c), roughness: 0.45 });
       return [new THREE.MeshStandardMaterial({ map: chipEdgeTex(c), roughness: 0.45 }), face, face];
@@ -2112,7 +2779,10 @@ class World {
     const count = randInt(3, 6);
     for (let n = 0; n < count; n++) {
       let mat;
-      if (design === 'basketball') mat = new THREE.MeshStandardMaterial({ map: basketballTex(), roughness: 0.75 });
+      if (design === 'planet') mat = new THREE.MeshStandardMaterial({ map: planetBallTex(n), roughness: 0.7 });
+      else if (design === 'ladybug') mat = new THREE.MeshPhysicalMaterial({ map: ladybugTex(), roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.1 });
+      else if (design === 'ornament') mat = new THREE.MeshPhysicalMaterial({ map: ornamentTex(['#c8372d', '#2f6fb7', '#3c9a4f', '#8a5cc4', '#d9a441'][n % 5]), metalness: 0.5, roughness: 0.18, clearcoat: 1, clearcoatRoughness: 0.05 });
+      else if (design === 'basketball') mat = new THREE.MeshStandardMaterial({ map: basketballTex(), roughness: 0.75 });
       else if (design === 'billiard') mat = new THREE.MeshPhysicalMaterial({ map: billiardTex(nums[n]), roughness: 0.15, clearcoat: 1, clearcoatRoughness: 0.05 });
       else { const t = marbleTex(rand(0, 360)); this.owned.push(t); mat = new THREE.MeshPhysicalMaterial({ map: t, roughness: 0.05, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.05 }); }
       let i; do { i = (Math.random() * tr.N) | 0; } while (this.reserved(i, 12));
@@ -2123,15 +2793,34 @@ class World {
     }
   }
 
-  /** Off-track clutter, sized to wherever this level's loop sits on the table. */
+  /** Off-track clutter and surroundings for this level's scenery, sized to wherever the loop sits. */
   buildDecor() {
     const tr = this.track, B = this.bounds;
     const farFromTrack = (x, z, m) => { const i = tr.nearest(x, z); const p = tr.pts[i]; return Math.hypot(p.x - x, p.z - z) > tr.halfW + m; };
+    // random spot at least m clear of the road edge, within the loop's box grown by spread; null if none found
     const spot = (m, spread) => {
-      let x, z, tries = 0;
-      do { x = B.cx + rand(-1, 1) * (B.r + spread); z = B.cz + rand(-1, 1) * (B.r + spread); } while (!farFromTrack(x, z, m) && ++tries < 60);
-      return [x, z];
+      for (let tries = 0; tries < 60; tries++) {
+        const x = B.cx + rand(-1, 1) * (B.r + spread), z = B.cz + rand(-1, 1) * (B.r + spread);
+        if (farFromTrack(x, z, m)) return [x, z];
+      }
+      return null;
     };
+    const kind = this.scenery.key;
+    if (kind === 'room') this.decorRoom(spot, farFromTrack);
+    else if (kind === 'space') this.decorSpace(spot);
+    else if (kind === 'garden') this.decorGarden(spot);
+    else this.decorWinter(spot);
+    // loose tokens of this level's look, in every scenery
+    for (let n = 0; n < 30; n++) {
+      const s = spot(4, 35); if (!s) continue;
+      const c = new THREE.Mesh(this.tokenGeo, this.tokenSets[n % this.tokenSets.length]); c.position.set(s[0], 0.1 + (n % 4) * 0.2, s[1]); c.rotation.y = rand(0, TAU); this.add(c);
+    }
+  }
+
+  /** Playroom: walls, giant book stack, giant versions of this level's cup look. */
+  decorRoom(spot, farFromTrack) {
+    const B = this.bounds;
+    this.buildRoomShell();
     // A stack of giant books just outside the loop
     // The stack is ~40×28, so its centre must be ≥ 26 units clear of the road edge. Irregular loops reach
     // past their bounding radius in places, so test candidate spots instead of trusting a fixed offset.
@@ -2150,15 +2839,125 @@ class World {
       const b = new THREE.Mesh(new THREE.BoxGeometry(40 - k * 3, 6, 28 - k * 2), [pages, cover, cover, cover, pages, pages]);
       b.position.set(bx + k * 2, y + 3, bz + k); b.rotation.y = ang + 0.2 * k; b.castShadow = b.receiveShadow = true; this.add(b); y += 6;
     }
-    // Giant versions of this level's cup look, and loose tokens
+    // Giant versions of this level's cup look
     for (let n = 0; n < 6; n++) {
-      const [x, z] = spot(14, 50), { mesh } = buildCupObstacle(this.theme.cup, n + 1);
-      mesh.position.set(x, 0, z); mesh.scale.setScalar(rand(1.8, 2.9)); mesh.rotation.y = rand(0, TAU); this.add(mesh);
+      const s = spot(14, 50); if (!s) continue;
+      const { mesh } = buildCupObstacle(this.theme.cup, n + 1);
+      mesh.position.set(s[0], 0, s[1]); mesh.scale.setScalar(rand(1.8, 2.9)); mesh.rotation.y = rand(0, TAU); this.add(mesh);
     }
-    for (let n = 0; n < 30; n++) {
-      const [x, z] = spot(4, 35);
-      const c = new THREE.Mesh(this.tokenGeo, this.tokenSets[n % this.tokenSets.length]); c.position.set(x, 0.1 + (n % 4) * 0.2, z); c.rotation.y = rand(0, TAU); this.add(c);
+  }
+
+  /** Space: starfield, ringed planet and moon, tin rockets on the launch field, moon rocks. */
+  decorSpace(spot) {
+    const sky = this.buildSky(spaceSkyTex(), LOW_END ? 1400 : 2400), az = rand(0, TAU);
+    const planet = new THREE.Mesh(new THREE.SphereGeometry(110, 48, 24), new THREE.MeshStandardMaterial({ map: planetTex(), roughness: 1, metalness: 0, emissive: 0x24160a, fog: false }));
+    planet.position.copy(this.skyDir(az, 0.42, 700)); planet.rotation.set(0.2, 0, 0.4); sky.add(planet);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(140, 230, 96), new THREE.MeshBasicMaterial({ map: ringTex(), transparent: true, side: THREE.DoubleSide, fog: false, depthWrite: false }));
+    ring.rotation.x = -Math.PI / 2 + 0.35; planet.add(ring);
+    const moon = new THREE.Mesh(new THREE.SphereGeometry(26, 32, 16), new THREE.MeshStandardMaterial({ color: 0xb9bcc4, roughness: 1, emissive: 0x15161a, fog: false }));
+    moon.position.copy(this.skyDir(az + 2.3, 0.3, 700)); sky.add(moon);
+    const cols = shuffle([[0xc8372d, 0xf6e7c8], [0x2f6fb7, 0xf2c230], [0xf6e7c8, 0xc8372d], [0x3c9a4f, 0xf6e7c8], [0x8a5cc4, 0xf2c230]]);
+    for (let n = 0; n < 5; n++) {
+      const s = spot(24, 70); if (!s) continue;
+      const r = buildToyRocket(...cols[n]); r.position.set(s[0], 0, s[1]); r.scale.setScalar(rand(1.3, 2.2)); r.rotation.y = rand(0, TAU); this.add(r);
     }
+    const n = 28, rocks = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true }), n);
+    const d = new THREE.Object3D(), c = new THREE.Color();
+    for (let k = 0; k < n; k++) {
+      const s = spot(12, 60), sc = rand(1.5, 6);
+      if (s) d.position.set(s[0], sc * 0.25, s[1]); else d.position.set(0, -50, 0); // no room: hide it under the ground
+      d.rotation.set(rand(0, TAU), rand(0, TAU), rand(0, TAU)); d.scale.set(sc * rand(0.8, 1.3), sc * rand(0.5, 0.8), sc * rand(0.8, 1.3)); d.updateMatrix();
+      rocks.setMatrixAt(k, d.matrix); rocks.setColorAt(k, c.setHSL(0.62, 0.05, rand(0.35, 0.6)));
+    }
+    rocks.castShadow = rocks.receiveShadow = true; this.add(rocks);
+  }
+
+  /** Garden: blue sky with clouds and treeline, a white picket fence round the lawn, daisies and toadstools. */
+  decorGarden(spot) {
+    this.buildSky(gardenSkyTex());
+    const B = this.bounds, F = B.r + 170; // fence half-size: clear of the track (≤ r per axis) and the attract orbit
+    const paint = new THREE.MeshStandardMaterial({ color: 0xf4efe2, roughness: 0.7 });
+    const step = 7.5, perSide = Math.ceil((2 * F) / step), n = perSide * 4;
+    const boards = new THREE.InstancedMesh(new THREE.BoxGeometry(5.2, 26, 1.2).translate(0, 13, 0), paint, n);
+    const caps = new THREE.InstancedMesh(new THREE.ConeGeometry(3.7, 4.5, 4).rotateY(Math.PI / 4).scale(1, 1, 0.23).translate(0, 28.2, 0), paint, n);
+    const d = new THREE.Object3D();
+    let k = 0;
+    [[0, -1], [0, 1], [-1, 0], [1, 0]].forEach(([sx, sz]) => {
+      for (let j = 0; j < perSide; j++) {
+        const t = -F + (j + 0.5) * step;
+        d.position.set(B.cx + (sx ? sx * F : t), 0, B.cz + (sz ? sz * F : t)); d.rotation.set(0, sx ? Math.PI / 2 : 0, 0); d.updateMatrix();
+        boards.setMatrixAt(k, d.matrix); caps.setMatrixAt(k, d.matrix); k++;
+      }
+      [8, 20].forEach((y) => { // two rails behind the pickets
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(2 * F, 2.6, 1.2), paint);
+        rail.position.set(B.cx + sx * (F + 1.2), y, B.cz + sz * (F + 1.2)); rail.rotation.y = sx ? Math.PI / 2 : 0; this.add(rail);
+      });
+    });
+    boards.castShadow = boards.receiveShadow = true; this.add(boards); this.add(caps);
+    // daisies: instanced stems, petal discs (tinted) and centres
+    const N = 40, stems = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.3, 0.45, 1, 6).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ color: 0x3f7a2e, roughness: 0.8 }), N);
+    const heads = new THREE.InstancedMesh(new THREE.CircleGeometry(4.2, 20).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: petalTex(), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.7 }), N);
+    const mids = new THREE.InstancedMesh(new THREE.SphereGeometry(1.2, 12, 8).scale(1, 0.55, 1), new THREE.MeshStandardMaterial({ color: 0xf2b705, roughness: 0.6 }), N);
+    const petals = [0xffffff, 0xffffff, 0xffc0d8, 0xfff0a0, 0xc8b8ff].map((h) => new THREE.Color(h));
+    for (let i = 0; i < N; i++) {
+      const s = spot(8, 60), h = rand(7, 20);
+      if (!s) { d.position.set(0, -80, 0); d.scale.set(1, 1, 1); d.updateMatrix(); [stems, heads, mids].forEach((m) => m.setMatrixAt(i, d.matrix)); heads.setColorAt(i, petals[0]); continue; }
+      d.position.set(s[0], 0, s[1]); d.rotation.set(0, 0, 0); d.scale.set(1, h, 1); d.updateMatrix(); stems.setMatrixAt(i, d.matrix);
+      d.position.y = h; d.rotation.set(rand(-0.35, 0.35), rand(0, TAU), rand(-0.35, 0.35)); d.scale.setScalar(rand(0.8, 1.3)); d.updateMatrix();
+      heads.setMatrixAt(i, d.matrix); mids.setMatrixAt(i, d.matrix); heads.setColorAt(i, pick(petals));
+    }
+    stems.castShadow = heads.castShadow = true; this.add(stems); this.add(heads); this.add(mids);
+    // red toadstools
+    const capMat = new THREE.MeshStandardMaterial({ map: mushroomTex(), roughness: 0.5 }), cream = new THREE.MeshStandardMaterial({ color: 0xf2e6cc, roughness: 0.8 });
+    for (let i = 0; i < 6; i++) {
+      const s = spot(16, 60); if (!s) continue;
+      const g = new THREE.Group();
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 2.4, 7, 16), cream); stem.position.y = 3.5; stem.castShadow = true; g.add(stem);
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(6, 24, 12, 0, TAU, 0, Math.PI / 2), capMat); cap.position.y = 6.5; cap.scale.y = 0.75; cap.castShadow = true; g.add(cap);
+      const gill = new THREE.Mesh(new THREE.CircleGeometry(6, 24).rotateX(Math.PI / 2), cream); gill.position.y = 6.5; g.add(gill);
+      g.position.set(s[0], 0, s[1]); g.scale.setScalar(rand(1, 2.2)); this.add(g);
+    }
+  }
+
+  /** Winter night: stars, moon and aurora, snowy pines near and far, snowmen, presents, falling snow. */
+  decorWinter(spot) {
+    const sky = this.buildSky(winterSkyTex(), LOW_END ? 700 : 1100), az = rand(0, TAU);
+    const moon = new THREE.Mesh(new THREE.SphereGeometry(24, 32, 16), new THREE.MeshBasicMaterial({ color: 0xf4f1dc, fog: false }));
+    moon.position.copy(this.skyDir(az, 0.5, 700)); sky.add(moon);
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: TEX.dot, color: 0x9fb6ff, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+    glow.position.copy(moon.position); glow.scale.setScalar(170); sky.add(glow);
+    // pines: three cone tiers + snow tip + trunk, all instanced; a few near the road, a ring of big ones further out
+    const B = this.bounds, near = [], far = [];
+    for (let i = 0; i < 16; i++) { const s = spot(20, 70); if (s) near.push([s[0], s[1], rand(1, 1.8)]); }
+    for (let i = 0; i < 44; i++) { const a = rand(0, TAU), r = B.r * 1.45 + rand(30, 260); far.push([B.cx + Math.cos(a) * r, B.cz + Math.sin(a) * r, rand(2, 3.8)]); }
+    const trees = near.concat(far), T = trees.length;
+    const green = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 });
+    const tiers = [0, 1, 2].map((k) => new THREE.InstancedMesh(new THREE.ConeGeometry(9 - k * 2.3, 12, 9).translate(0, 9 + k * 6.5, 0), green, T));
+    const tip = new THREE.InstancedMesh(new THREE.ConeGeometry(3.2, 5, 9).translate(0, 27, 0), new THREE.MeshStandardMaterial({ color: 0xf4f7fc, roughness: 0.9 }), T);
+    const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(1.2, 1.5, 6, 8).translate(0, 3, 0), new THREE.MeshStandardMaterial({ color: 0x5a3418, roughness: 0.9 }), T);
+    const d = new THREE.Object3D(), c = new THREE.Color();
+    trees.forEach(([x, z, s], i) => {
+      d.position.set(x, 0, z); d.rotation.set(0, rand(0, TAU), 0); d.scale.setScalar(s); d.updateMatrix();
+      [...tiers, tip, trunk].forEach((m) => m.setMatrixAt(i, d.matrix));
+      tiers.forEach((m, k) => m.setColorAt(i, c.setHSL(0.38, 0.45, 0.16 + k * 0.03 + rand(-0.02, 0.02))));
+    });
+    [...tiers, tip, trunk].forEach((m) => { m.castShadow = true; this.add(m); });
+    for (let i = 0; i < 4; i++) {
+      const s = spot(18, 60); if (!s) continue;
+      const m = buildSnowman(); m.position.set(s[0], 0, s[1]); m.scale.setScalar(rand(0.9, 1.4));
+      const p = this.track.pts[this.track.nearest(s[0], s[1])]; m.rotation.y = Math.atan2(p.x - s[0], p.z - s[1]); // watching the race
+      this.add(m);
+    }
+    const wraps = [['#c8372d', '#f2c230'], ['#2f6fb7', '#f6e7c8'], ['#3c9a4f', '#c8372d'], ['#8a5cc4', '#f2c230'], ['#f2c230', '#c8372d']];
+    for (let i = 0; i < 8; i++) {
+      const s = spot(12, 50); if (!s) continue;
+      const [bg, rb] = pick(wraps), sz = rand(7, 14), hgt = sz * rand(0.6, 1);
+      const box = new THREE.Mesh(new THREE.BoxGeometry(sz, hgt, sz * rand(0.8, 1.2)), new THREE.MeshStandardMaterial({ map: giftTex(bg, rb), roughness: 0.55 }));
+      box.position.set(s[0], hgt / 2, s[1]); box.rotation.y = rand(0, TAU); box.castShadow = box.receiveShadow = true; this.add(box);
+      const bow = new THREE.MeshStandardMaterial({ color: rb, roughness: 0.4 });
+      [0, Math.PI / 2].forEach((ry) => { const t = new THREE.Mesh(new THREE.TorusGeometry(sz * 0.16, sz * 0.05, 8, 16), bow); t.position.set(s[0], hgt + sz * 0.1, s[1]); t.rotation.y = box.rotation.y + ry; this.add(t); });
+    }
+    this.buildSnow(LOW_END ? 800 : 1500);
   }
 
   /** Per-frame animation. Returns the pendulums whose bob just passed the bottom (for the tick sound). */
@@ -2577,7 +3376,8 @@ class Input {
     this.windPresses = 0; this.onPause = null;
     const GAME_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD'];
     window.addEventListener('keydown', (e) => {
-      if (GAME_KEYS.includes(e.code) && !(e.target instanceof HTMLButtonElement && e.code === 'Space')) e.preventDefault();
+      // keep native keys for menu controls: Space on buttons, arrows/Space on the scenery <select>
+      if (GAME_KEYS.includes(e.code) && !(e.target instanceof HTMLButtonElement && e.code === 'Space') && !(e.target instanceof HTMLSelectElement)) e.preventDefault();
       if (e.code === 'Space' && !e.repeat) this.windPresses++;
       if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat && this.onPause) this.onPause();
       this.keys.add(e.code);
@@ -2734,6 +3534,8 @@ function resolveContact(A, B, nx, nz, depth, e, mu, cx, cz) {
    ===================================================================== */
 class Game {
   constructor() {
+    // read before the first level is built (the UI, which shows the picker, is created later)
+    this.sceneryPref = loadPref('scenery', 'random'); this.sceneryKey = null;
     this.newLevel();
     this.sparks = new ParticleSystem(QUALITY.sparks, { additive: true, size: 0.45, gravity: -24, drag: 1.2 });
     this.smoke = new ParticleSystem(QUALITY.smoke, { additive: false, size: 2.2, gravity: 2.5, drag: 2.5 });
@@ -2743,6 +3545,7 @@ class Game {
     this.player = new Car({ name: 'You', color: 0xf2c230, number: 5, isPlayer: true });
     RIVALS.forEach((r) => { const c = new Car({ ...r, mass: r.armor < 1 ? 1.3 : 1 }); c.mass = r.armor < 1 ? 1.3 : 1; c.invMass = 1 / c.mass; this.cars.push(c); });
     this.cars.splice(2, 0, this.player);
+    this.lightCars(this.world.scenery); // the first level was built before the cars existed
     this.state = 'menu'; this.attract = true; this.paused = false;
     this.time = 0; this.raceTime = 0; this.countdown = 0; this.lastCount = -1; this.endTimer = 0;
     this.camYaw = 0; this.fovKick = 0; this.shake = 0; this.subH = 1 / 120;
@@ -2751,13 +3554,39 @@ class Game {
   }
 
   /* ---------- state transitions ---------- */
-  /** Throws away the current level and builds a new random track with a random mix of object looks. */
-  newLevel() {
+  /**
+   * Throws away the current level and builds a new random track with a random mix of object looks, in the
+   * chosen scenery ('random' = any scenery other than the last one). keepTrack rebuilds the same track and
+   * object looks in a new scenery (the menu's scenery picker).
+   */
+  newLevel(keepTrack = false) {
+    const prev = keepTrack && this.world ? this.world.theme : null;
     if (this.world) this.world.dispose();
-    const lv = generateLevel();
-    this.track = new Track(lv.ctrl, TRACK_HALF_W, lv.u0);
-    this.world = new World(this.track, randomTheme());
+    if (!keepTrack || !this.track) {
+      const lv = generateLevel();
+      this.track = new Track(lv.ctrl, TRACK_HALF_W, lv.u0);
+    }
+    const key = SCENERY[this.sceneryPref] ? this.sceneryPref : pick(SCENERY_KEYS.filter((k) => k !== this.sceneryKey));
+    this.sceneryKey = key;
+    const S = applyScenery(key);
+    // object looks follow the scenery; on a scenery switch, looks the new scenery also allows are kept
+    this.world = new World(this.track, randomTheme(S, prev), S);
+    if (this.cars) this.lightCars(S);
     if (this.ui) this.ui.buildMinimap();
+  }
+  /** Per-scenery car paint: reflection strength and a faint glow of the car's own livery (dark sceneries). */
+  lightCars(S) {
+    const c = S.car || { env: 1, lift: 0 };
+    for (const car of this.cars) for (const m of [car.parts.capMat, car.parts.shellMat]) {
+      m.envMapIntensity = c.env;
+      m.emissiveMap = c.lift ? m.map : null; m.emissive.setScalar(c.lift); m.needsUpdate = true; // shader changes with/without emissiveMap
+    }
+  }
+  /** Menu scenery picker: remember the choice and show it right away on the previewed track. */
+  setScenery(pref) {
+    this.sceneryPref = SCENERY[pref] ? pref : 'random';
+    savePref('scenery', this.sceneryPref);
+    if (this.state === 'menu') { this.newLevel(true); this.placeAttract(); }
   }
   placeAttract() {
     const tr = this.track;
@@ -3290,6 +4119,7 @@ class Game {
       focus = c.pos;
     }
     camera.updateProjectionMatrix();
+    this.world.follow(camera, dt); // sky dome + snow stay centred on the camera
     sun.position.set(focus.x + 40, 85, focus.z + 30);
     sun.target.position.set(focus.x, 0, focus.z);
     sun.target.updateMatrixWorld();
@@ -3329,6 +4159,9 @@ class UI {
     casual.checked = load('casual', true); // casual-first: the forgiving mode is the default
     casual.onchange = () => save('casual', casual.checked);
     this.casualBox = casual;
+    const scenery = $('opt-scenery');
+    scenery.value = game.sceneryPref;
+    scenery.onchange = () => game.setScenery(scenery.value);
     // buttons
     $('btn-start').onclick = () => game.startRace();
     $('btn-again').onclick = () => game.startRace(true);
