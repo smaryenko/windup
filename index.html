@@ -220,6 +220,16 @@
   #rotate-hint { display: none; position: fixed; top: calc(6px + var(--safe-t)); left: 50%; transform: translateX(-50%);
                  z-index: 30; background: rgba(0,0,0,.7); padding: 4px 10px; border-radius: 8px; font-size: 12px; pointer-events: none; }
   @media (orientation: portrait) { body.touch #rotate-hint.on { display: block; } }
+  /* Pull-to-refresh on the main menu (the page blocks native overscroll, and fullscreen/home-screen apps have no reload button) */
+  #ptr { position: fixed; top: calc(4px + var(--safe-t)); left: 50%; z-index: 40; display: flex; align-items: center; gap: 8px;
+         padding: 6px 14px 6px 8px; border-radius: 999px; background: var(--ink); border: 2px solid var(--brass); color: var(--cream);
+         font-weight: 800; font-size: 14px; pointer-events: none; opacity: 0; transform: translate(-50%, -70px); }
+  #ptr.anim { transition: transform .25s ease, opacity .25s ease; }
+  #ptr .ptr-ico { width: 26px; height: 26px; border-radius: 50%; background: var(--brass); color: var(--ink);
+                  display: grid; place-items: center; font-size: 18px; line-height: 1; }
+  #ptr.ready .ptr-ico { background: var(--brass-hi); }
+  #ptr.busy .ptr-ico { animation: ptr-spin .7s linear infinite; }
+  @keyframes ptr-spin { to { transform: rotate(360deg); } }
 
   #loading { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center;
              flex-direction: column; gap: 12px; background: #1d130c; font: 700 20px Georgia, serif; color: var(--brass-hi); }
@@ -234,6 +244,7 @@
 
 <div id="loading" role="status"><div class="key"></div><div id="loading-txt">Winding up the toy factory…</div></div>
 <div id="rotate-hint">↻ Rotate to landscape for the best ride</div>
+<div id="ptr" aria-hidden="true"><span class="ptr-ico">↻</span><span class="ptr-txt">Pull to refresh</span></div>
 
 <!-- ===== MAIN MENU ===== -->
 <section id="screen-menu" class="screen" aria-label="Main menu">
@@ -4180,6 +4191,47 @@ class UI {
     };
     if (!document.documentElement.requestFullscreen && !document.documentElement.webkitRequestFullscreen) $('btn-fullscreen').style.display = 'none';
     game.input.onPause = () => game.togglePause();
+    this.initPullToRefresh();
+  }
+  /**
+   * Pull down on the main menu (touch, panel scrolled to the top) and release past the threshold to reload
+   * the page. Built by hand because body blocks native overscroll, and installed/fullscreen apps have no reload button.
+   */
+  initPullToRefresh() {
+    const menu = this.el.menu, panel = menu.querySelector('.panel'), ind = document.getElementById('ptr');
+    const ico = ind.querySelector('.ptr-ico'), txt = ind.querySelector('.ptr-txt');
+    const MAX = 130, THRESH = 80; // px of (damped) pull: indicator travel cap, release-to-refresh point
+    let y0 = null, pull = 0, busy = false;
+    const draw = () => {
+      const p = Math.min(pull, MAX);
+      ind.style.transform = `translate(-50%, ${p - 70}px)`; ind.style.opacity = String(Math.min(1, p / 40));
+      ico.style.transform = busy ? '' : `rotate(${p * 3}deg)`;
+      const ready = pull >= THRESH; ind.classList.toggle('ready', ready);
+      txt.textContent = busy ? 'Refreshing…' : ready ? 'Release to refresh' : 'Pull to refresh';
+    };
+    const reset = () => { y0 = null; pull = 0; ind.classList.add('anim'); draw(); };
+    menu.addEventListener('touchstart', (e) => {
+      if (busy || e.touches.length !== 1 || !menu.classList.contains('active') || panel.scrollTop > 0) { y0 = null; return; }
+      if (e.target.closest('select, input')) { y0 = null; return; } // let the scenery picker / toggles work normally
+      y0 = e.touches[0].clientY; pull = 0; ind.classList.remove('anim');
+    }, { passive: true });
+    menu.addEventListener('touchmove', (e) => {
+      if (y0 === null) return;
+      const dy = e.touches[0].clientY - y0;
+      if (panel.scrollTop > 0) { reset(); return; }          // the panel started scrolling instead: not a pull
+      if (dy <= 0) { if (pull) { pull = 0; draw(); } return; } // finger back above the start: hide, but keep the gesture
+      pull = dy * 0.55; // damped, like native rubber-banding
+      draw();
+    }, { passive: true });
+    const end = () => {
+      if (y0 === null) return;
+      if (pull >= THRESH) {
+        busy = true; pull = THRESH; ind.classList.add('anim', 'busy'); draw();
+        setTimeout(() => location.reload(), 250); // let the spinner show before the page goes away
+      } else reset();
+      y0 = null;
+    };
+    menu.addEventListener('touchend', end); menu.addEventListener('touchcancel', reset);
   }
   show(which) {
     const e = this.el;
